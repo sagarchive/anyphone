@@ -15,6 +15,7 @@ import android.view.SurfaceView;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewGroup;
 import android.os.Build;
@@ -35,6 +36,10 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
     private View words;
     private float startX, startY, lastX, lastY;
     private boolean pressed, isScrolling, isOver;
+    /** What two fingers do is settled by their first movement: along together, or apart. */
+    private boolean isSettled, isPinch;
+    private float span;
+    private VelocityTracker speed;
     private boolean endedByMac;
 
     /** From the engine's own thread. */
@@ -174,7 +179,7 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
         if (l != null) l.tell(r);
     }
 
-    // ---- touch: one finger is the mouse, two scroll, holding still is the right button ----------
+    // ---- touch: one finger is the mouse, two scroll or pinch, holding still is the right button ----------
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {
@@ -183,7 +188,7 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
                 getWindow().getDecorView().requestUnbufferedDispatch(e);
                 startX = lastX = e.getX();
                 startY = lastY = e.getY();
-                pressed = isScrolling = isOver = false;
+                pressed = isScrolling = isOver = isSettled = isPinch = false;
                 send(Wire.PointerPhase.Hover, 0);
                 // Long enough for a second finger to arrive.
                 main.postDelayed(settle, SETTLE);
@@ -191,9 +196,18 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 cancelWaiting();
-                if (!pressed) isScrolling = true;
+                if (pressed || isOver || isSettled) break;
+                isScrolling = true;
                 lastX = middle(e, true);
                 lastY = middle(e, false);
+                span = span(e);
+                if (speed == null) speed = VelocityTracker.obtain();
+                speed.clear();
+                speed.addMovement(e);
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+                // The middle of the fingers left would be somewhere else.
+                lift(e);
                 break;
             case MotionEvent.ACTION_MOVE:
                 move(e);
@@ -202,6 +216,7 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
             case MotionEvent.ACTION_CANCEL:
                 boolean tap = main.hasCallbacks(settle);
                 cancelWaiting();
+                lift(e);
                 if (tap) press();
                 if (pressed) send(Wire.PointerPhase.Up, 1);
                 pressed = false;
@@ -214,17 +229,8 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
     private void move(MotionEvent e) {
         if (isOver) return;
         if (isScrolling) {
-            float x = middle(e, true), y = middle(e, false);
-            Wire.Scroll s = new Wire.Scroll();
-            s.stream = STREAM;
-            s.x = share(startX, width());
-            s.y = share(startY, height());
-            s.dx = Math.round(x - lastX);
-            s.dy = Math.round(y - lastY);
-            if (s.dx == 0 && s.dy == 0) return;
-            lastX = x;
-            lastY = y;
-            tell(s);
+            speed.addMovement(e);
+            fingers(e);
             return;
         }
         lastX = e.getX();
@@ -235,6 +241,64 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
             if (!pressed) press();
         }
         if (pressed) send(Wire.PointerPhase.Move, 1);
+    }
+
+    /** Two fingers have moved. */
+    private void fingers(MotionEvent e) {
+        float x = middle(e, true), y = middle(e, false), apart = span(e);
+        Wire.TouchStage stage = Wire.TouchStage.Move;
+        if (!isSettled) {
+            float along = (float) Math.hypot(x - lastX, y - lastY), wider = Math.abs(apart - span) / 2;
+            if (Math.max(along, wider) < STILL * getResources().getDisplayMetrics().density) return;
+            isSettled = true;
+            isPinch = wider > along;
+            stage = Wire.TouchStage.Begin;
+        }
+        Wire.Scroll s = twoFingers(stage);
+        if (isPinch) {
+            s.zoom = Math.round((apart / Math.max(1, span) - 1) * 10000);
+            if (s.zoom == 0 && stage == Wire.TouchStage.Move) return;
+            span = apart;
+        } else {
+            s.dx = Math.round(x - lastX);
+            s.dy = Math.round(y - lastY);
+            if (s.dx == 0 && s.dy == 0) return;
+            // What was rounded off counts next time.
+            lastX += s.dx;
+            lastY += s.dy;
+        }
+        tell(s);
+    }
+
+    /** The first finger that leaves ends it. The Mac lets the page glide on at the speed they had. */
+    private void lift(MotionEvent e) {
+        if (!isScrolling || isOver) return;
+        isOver = true;
+        if (!isSettled) return;
+        Wire.Scroll s = twoFingers(Wire.TouchStage.Lift);
+        if (isPinch) s.zoom = 0;
+        else if (e.getActionMasked() != MotionEvent.ACTION_CANCEL) {
+            speed.addMovement(e);
+            speed.computeCurrentVelocity(1000);
+            float across = 0, down = 0;
+            int n = e.getPointerCount();
+            for (int i = 0; i < n; i++) {
+                across += speed.getXVelocity(e.getPointerId(i)) / n;
+                down += speed.getYVelocity(e.getPointerId(i)) / n;
+            }
+            s.speedX = Math.round(across);
+            s.speedY = Math.round(down);
+        }
+        tell(s);
+    }
+
+    private Wire.Scroll twoFingers(Wire.TouchStage stage) {
+        Wire.Scroll s = new Wire.Scroll();
+        s.stream = STREAM;
+        s.x = share(startX, width());
+        s.y = share(startY, height());
+        s.stage = stage;
+        return s;
     }
 
     private void press() {
@@ -257,6 +321,10 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
     private void cancelWaiting() {
         main.removeCallbacks(settle);
         main.removeCallbacks(hold);
+    }
+
+    private static float span(MotionEvent e) {
+        return e.getPointerCount() < 2 ? 1 : (float) Math.hypot(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0));
     }
 
     private static float middle(MotionEvent e, boolean across) {

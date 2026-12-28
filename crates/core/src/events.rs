@@ -18,6 +18,7 @@ choice! {
     PointerPhase { Down, Move, Up, Cancel, Hover }
     Codec { H264, H265, Av1 }
     CaptureKind { Photo, Scan, Sketch, Markup }
+    TouchStage { Begin, Move, Lift }
 }
 
 record! {
@@ -151,7 +152,20 @@ record! {
     MicStart { sample_rate: u32 }
     /// Coordinates in 1/65535 of the stream's size, so neither side needs the other's pixels.
     Pointer { stream: u32, finger: u8, phase: PointerPhase, x: u16, y: u16, buttons: u8 }
-    Scroll { stream: u32, x: u16, y: u16, dx: i32, dy: i32 }
+    /// `stage`: from fingers on glass, so that it can glide on after them.
+    Scroll {
+        stream: u32,
+        x: u16,
+        y: u16,
+        dx: i32,
+        dy: i32,
+        stage: Option<TouchStage>,
+        /// With `Lift`: how fast the fingers were, in the units of `dx` per second.
+        speed_x: Option<i32>,
+        speed_y: Option<i32>,
+        /// Two fingers moving apart rather than along: growth since the last one, in 1/10000.
+        zoom: Option<i32>,
+    }
     Key { stream: u32, usage: u16, modifiers: u8, down: bool }
     Typed { stream: u32, text: String }
     AppsWanted { unused: Option<bool> }
@@ -276,7 +290,22 @@ mod tests {
                 picture: Some(Bytes(vec![0xff; 300])),
                 ..Default::default()
             }),
-            Event::Scroll(Scroll { stream: 1, x: 65535, y: 0, dx: i32::MIN, dy: -1 }),
+            Event::Scroll(Scroll {
+                stream: 1,
+                x: 65535,
+                y: 0,
+                dx: i32::MIN,
+                dy: -1,
+                ..Default::default()
+            }),
+            Event::Scroll(Scroll {
+                stream: 7,
+                stage: Some(TouchStage::Lift),
+                speed_x: Some(-1),
+                speed_y: Some(i32::MAX),
+                zoom: Some(-250),
+                ..Default::default()
+            }),
             Event::Settings(Settings { torch: Some(true), ..Default::default() }),
         ]
     }

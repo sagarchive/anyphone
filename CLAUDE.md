@@ -29,11 +29,11 @@ cargo test --release --workspace --exclude netlab     # netlab needs Linux
 cargo clippy --release --workspace --exclude netlab --all-targets -- -D warnings
 python3 scripts/wire.py --check
 cargo build --release -p anyphone && scripts/e2e.sh
-android/build.sh 0.5.2 dist/AnyPhone.apk      # ANDROID_HOME, ANDROID_NDK_HOME
-mac/build.sh 0.5.2 dist dist/AnyPhone.apk     # ANYPHONE_ARCHS=arm64 for one architecture
-SELFTEST=1 mac/build.sh 0.5.2 build/test dist/AnyPhone.apk
+android/build.sh 0.5.3 dist/AnyPhone.apk      # ANDROID_HOME, ANDROID_NDK_HOME
+mac/build.sh 0.5.3 dist dist/AnyPhone.apk     # ANYPHONE_ARCHS=arm64 for one architecture
+SELFTEST=1 mac/build.sh 0.5.3 build/test dist/AnyPhone.apk
 build/test/AnyPhone.app/Contents/MacOS/AnyPhone "$PWD/build/shots" "$PWD/mac/Tests/picture.h264"
-scripts/release.sh 0.5.2                      # everything a release needs, in dist/release
+scripts/release.sh 0.5.3                      # everything a release needs, in dist/release
 ```
 
 ## Rules

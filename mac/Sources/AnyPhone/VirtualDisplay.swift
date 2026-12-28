@@ -15,7 +15,8 @@ final class VirtualDisplay {
     private typealias Apply = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
 
     /// Pixels, and dots per inch as the phone shows them.
-    init?(name: String, width: Int, height: Int, dpi: Int, fps: Int) {
+    /// `serial`: macOS remembers by it how this display was used.
+    init?(name: String, width: Int, height: Int, dpi: Int, fps: Int, serial: Int = 1) {
         guard let describe = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
               let settings = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type,
               let mode = NSClassFromString("CGVirtualDisplayMode"), let main = NSClassFromString("CGVirtualDisplay") else { return nil }
@@ -23,15 +24,17 @@ final class VirtualDisplay {
         for (key, value) in [
             ("name", name), ("maxPixelsWide", width), ("maxPixelsHigh", height), ("queue", DispatchQueue.main),
             ("sizeInMillimeters", NSValue(size: NSSize(width: Double(width) / Double(max(dpi, 1)) * 25.4, height: Double(height) / Double(max(dpi, 1)) * 25.4))),
-            ("vendorID", 0x4150), ("productID", 0x7068), ("serialNum", 1),
+            ("vendorID", 0x4150), ("productID", 0x7068), ("serialNum", serial),
         ] as [(String, Any)] {
             guard d.responds(to: NSSelectorFromString("set\(key.prefix(1).uppercased())\(key.dropFirst()):")) else { continue }
             d.setValue(value, forKey: key)
         }
+        // What `init` gives back is ours to release. Kept once too often, the display would stay until the app quits,
+        // and macOS would refuse the next one.
         let alloc = NSSelectorFromString("alloc"), start = NSSelectorFromString("initWithDescriptor:"), apply = NSSelectorFromString("applySettings:")
         guard class_respondsToSelector(main, start), class_respondsToSelector(main, apply),
               let empty = (main as AnyObject).perform(alloc)?.takeUnretainedValue(),
-              let display = empty.perform(start, with: d)?.takeUnretainedValue() else { return nil }
+              let display = empty.perform(start, with: d)?.takeRetainedValue() else { return nil }
         // Twice the pixels per point, as on every Mac screen of today, and one to one for more room.
         let modes = [(width / 2, height / 2), (width, height)].compactMap { Self.mode(mode, alloc, $0.0, $0.1, fps) }
         let s = settings.init()
@@ -48,7 +51,7 @@ final class VirtualDisplay {
     private static func mode(_ c: AnyClass, _ alloc: Selector, _ w: Int, _ h: Int, _ fps: Int) -> AnyObject? {
         let start = NSSelectorFromString("initWithWidth:height:refreshRate:")
         guard class_respondsToSelector(c, start), let f = class_getMethodImplementation(c, start), let empty = (c as AnyObject).perform(alloc)?.takeUnretainedValue() else { return nil }
-        return unsafeBitCast(f, to: InitMode.self)(empty, start, UInt32(w), UInt32(h), Double(fps))?.takeUnretainedValue()
+        return unsafeBitCast(f, to: InitMode.self)(empty, start, UInt32(w), UInt32(h), Double(fps))?.takeRetainedValue()
     }
 
     var modes: [CGDisplayMode] {
@@ -64,5 +67,6 @@ final class VirtualDisplay {
         return CGDisplaySetDisplayMode(id, sharp, nil) == .success
     }
 
+    var isOnline: Bool { CGDisplayIsOnline(id) != 0 }
     var bounds: CGRect { CGDisplayBounds(id) }
 }

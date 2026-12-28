@@ -19,6 +19,7 @@ public final class Wire {
     public enum PointerPhase { Down, Move, Up, Cancel, Hover }
     public enum Codec { H264, H265, Av1 }
     public enum CaptureKind { Photo, Scan, Sketch, Markup }
+    public enum TouchStage { Begin, Move, Lift }
     public enum LinkState { Away, Connecting, Connected }
 
     public static final class Action implements Record {
@@ -904,6 +905,7 @@ public final class Wire {
         }
     }
 
+    /** `stage`: from fingers on glass, so that it can glide on after them. */
     public static final class Scroll implements Record {
         public static final int KIND = 89;
         public int stream;
@@ -911,6 +913,12 @@ public final class Wire {
         public int y;
         public int dx;
         public int dy;
+        public TouchStage stage;
+        /** With `Lift`: how fast the fingers were, in the units of `dx` per second. */
+        public Integer speedX;
+        public Integer speedY;
+        /** Two fingers moving apart rather than along: growth since the last one, in 1/10000. */
+        public Integer zoom;
         @Override public int kind() { return KIND; }
         @Override public void put(WireOut o) {
             o.u64(stream & 0xffffffffL);
@@ -918,6 +926,10 @@ public final class Wire {
             o.u64(y);
             o.i32(dx);
             o.i32(dy);
+            o.bool(stage != null); if (stage != null) { o.u64(stage.ordinal()); }
+            o.bool(speedX != null); if (speedX != null) { o.i32(speedX); }
+            o.bool(speedY != null); if (speedY != null) { o.i32(speedY); }
+            o.bool(zoom != null); if (zoom != null) { o.i32(zoom); }
         }
         static Scroll get(WireIn i) {
             Scroll r = new Scroll();
@@ -926,6 +938,10 @@ public final class Wire {
             r.y = i.small(65535);
             r.dx = i.i32();
             r.dy = i.i32();
+            if (i.present()) { r.stage = i.choice(TouchStage.values()); }
+            if (i.present()) { r.speedX = i.i32(); }
+            if (i.present()) { r.speedY = i.i32(); }
+            if (i.present()) { r.zoom = i.i32(); }
             return r;
         }
     }

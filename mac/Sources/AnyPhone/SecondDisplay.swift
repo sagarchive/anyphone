@@ -35,18 +35,48 @@ final class SecondDisplay {
         close()
         guard r.width >= 320, r.height >= 240, r.width <= 4096, r.height <= 4096 else { return fail("The phone reported an impossible size.") }
         let fps = Int(min(max(r.fps, 30), 120))
-        guard let d = VirtualDisplay(name: Model.shared.phone?.name ?? "Phone", width: Int(r.width), height: Int(r.height), dpi: Int(r.dpi), fps: fps) else {
-            return fail("This version of macOS does not let apps add a display.")
+        guard let d = add(r, fps) else {
+            return fail("macOS did not let AnyPhone add a display. Quit AnyPhone, open it again and try once more.")
         }
         guard let e = DisplayEncoder(width: Int(r.width), height: Int(r.height), fps: fps, out: Model.shared.liveSender(Self.stream)) else {
             return fail("This Mac's video encoder is not available.")
         }
         (display, encoder) = (d, e)
         hand.display = d.id
-        start = Task { await film(d.id, e, r, fps) }
+        start = Task { await film(e, r, fps) }
     }
 
-    private func film(_ id: CGDirectDisplayID, _ e: DisplayEncoder, _ r: WireDisplayReady, _ fps: Int) async {
+    private static let serial = "displaySerial"
+
+    private func add(_ r: WireDisplayReady, _ fps: Int) -> VirtualDisplay? {
+        VirtualDisplay(name: Model.shared.phone?.name ?? "Phone", width: Int(r.width), height: Int(r.height), dpi: Int(r.dpi), fps: fps,
+                       serial: max(1, UserDefaults.standard.integer(forKey: Self.serial)))
+    }
+
+    /// Once disconnected in macOS's own display settings, a display is remembered as such: macOS adds it and leaves it
+    /// off, every time. Asked for again here, it is wanted, so it comes back as one that macOS has not met.
+    private func online(_ r: WireDisplayReady, _ fps: Int) async -> CGDirectDisplayID? {
+        for i in 0..<4 {
+            for _ in 0..<15 {
+                guard !Task.isCancelled, let d = display else { return nil }
+                if d.isOnline { return d.id }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled, i < 3 else { return nil }
+            UserDefaults.standard.set(max(1, UserDefaults.standard.integer(forKey: Self.serial)) + 1, forKey: Self.serial)
+            display = nil
+            display = add(r, fps)
+            hand.display = display?.id ?? 0
+        }
+        return nil
+    }
+
+    private func film(_ e: DisplayEncoder, _ r: WireDisplayReady, _ fps: Int) async {
+        let off = "macOS keeps the new display switched off. Look in System Settings, Displays, then try again."
+        guard let id = await online(r, fps) else {
+            if !Task.isCancelled { fail(off) }
+            return
+        }
         do {
             // macOS needs a moment before it lists a new display.
             var found: SCDisplay?
@@ -54,7 +84,8 @@ final class SecondDisplay {
                 found = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false).displays.first { $0.displayID == id }
                 if found == nil { try await Task.sleep(for: .milliseconds(100)) }
             }
-            guard let found, !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return }
+            guard let found else { return fail(off) }
             for _ in 0..<10 where display?.preferSharp() == false { try await Task.sleep(for: .milliseconds(100)) }
             let c = SCStreamConfiguration()
             (c.width, c.height) = (Int(r.width), Int(r.height))
@@ -116,6 +147,26 @@ final class RemoteHand {
     var display: CGDirectDisplayID = 0
     private var isDown = false
     private var clicks = 0, lastDown = Date.distantPast, lastPlace = CGPoint.zero
+    private var glide: Task<Void, Never>?
+    /// This touch only stopped the page.
+    private var isCaught = false
+    #if SELFTEST
+    var caught: ((CGEvent) -> Void)?
+    #endif
+
+    private func isAllowed() -> Bool {
+        #if SELFTEST
+        if caught != nil { return true }
+        #endif
+        return AXIsProcessTrusted()
+    }
+
+    private func out(_ e: CGEvent?) {
+        #if SELFTEST
+        if let caught { return e.map(caught) ?? () }
+        #endif
+        e?.post(tap: .cghidEventTap)
+    }
 
     private func place(_ x: UInt16, _ y: UInt16) -> CGPoint {
         let b = CGDisplayBounds(display)
@@ -124,11 +175,15 @@ final class RemoteHand {
 
     func pointer(_ p: WirePointer) {
         guard display != 0 else { return }
-        guard AXIsProcessTrusted() else {
+        guard isAllowed() else {
             if p.phase == .down { Model.shared.problem = "To use the second display by touch, allow AnyPhone in System Settings, Privacy & Security, Accessibility." }
             return
         }
         let at = place(p.x, p.y), isRight = p.buttons == 2
+        if p.phase == .hover {
+            isCaught = glide != nil
+            stopGliding()
+        } else if isCaught { return }
         switch p.phase {
         case .hover: post(.mouseMoved, at)
         case .down:
@@ -146,17 +201,110 @@ final class RemoteHand {
     private func post(_ type: CGEventType, _ at: CGPoint, _ button: CGMouseButton = .left) {
         let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: button)
         if type != .mouseMoved { e?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)) }
-        e?.post(tap: .cghidEventTap)
+        out(e)
     }
 
+    /// The content follows the fingers, as on the phone itself. Half, because the phone counts pixels.
     func scroll(_ s: WireScroll) {
-        guard display != 0, AXIsProcessTrusted() else { return }
-        // The content follows the fingers, as on the phone itself. Half, because the phone counts pixels.
-        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: s.dy / 2, wheel2: s.dx / 2, wheel3: 0)?.post(tap: .cghidEventTap)
+        guard display != 0, isAllowed() else { return }
+        if let z = s.zoom { return zoom(Double(z) / 10000, s.stage ?? .move) }
+        switch s.stage {
+        case nil: wheel(s.dx / 2, s.dy / 2)
+        case .begin:
+            stopGliding()
+            rest = .zero
+            fingers(s, .began)
+        case .move: fingers(s, .changed)
+        case .lift:
+            wheel(0, 0, phase: .ended)
+            startGliding(CGVector(dx: Double(s.speedX ?? 0) / 2, dy: Double(s.speedY ?? 0) / 2))
+        }
+    }
+
+    /// Half pixels that were not sent yet.
+    private var rest = CGVector.zero
+
+    private func whole(_ dx: Double, _ dy: Double) -> (Int32, Int32) {
+        rest.dx += dx
+        rest.dy += dy
+        let x = rest.dx.rounded(.towardZero), y = rest.dy.rounded(.towardZero)
+        rest.dx -= x
+        rest.dy -= y
+        return (Int32(x), Int32(y))
+    }
+
+    private func fingers(_ s: WireScroll, _ phase: CGScrollPhase) {
+        let (x, y) = whole(Double(s.dx) / 2, Double(s.dy) / 2)
+        if phase == .began || x != 0 || y != 0 { wheel(x, y, phase: phase) }
+    }
+
+    private func wheel(_ dx: Int32, _ dy: Int32, phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none) {
+        let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)
+        if phase != nil || momentum != .none { e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1) }
+        if let phase { e?.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
+        e?.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+        out(e)
+    }
+
+    /// The Mac glides by itself, so that no hiccup of the Wi-Fi shows in it.
+    private func startGliding(_ start: CGVector) {
+        stopGliding()
+        guard hypot(start.dx, start.dy) > 60 else { return }
+        rest = .zero
+        glide = Task { [weak self] in
+            var v = start, last = ContinuousClock.now, isFirst = true
+            while hypot(v.dx, v.dy) > 12 {
+                try? await Task.sleep(for: .milliseconds(8), tolerance: .zero)
+                guard !Task.isCancelled, let self else { return }
+                // The mouse has gone to another display: do not scroll what is there.
+                if let at = CGEvent(source: nil)?.location, !CGDisplayBounds(self.display).contains(at) { break }
+                let now = ContinuousClock.now, t = Double((now - last).components.attoseconds) / 1e18
+                last = now
+                let (x, y) = self.whole(v.dx * t, v.dy * t)
+                if x != 0 || y != 0 {
+                    self.wheel(x, y, momentum: isFirst ? .begin : .continuous)
+                    isFirst = false
+                }
+                // Slows to a third in this many seconds: close to a trackpad, judged by eye.
+                let slower = exp(-t / 0.4)
+                v = CGVector(dx: v.dx * slower, dy: v.dy * slower)
+            }
+            self?.stopGliding()
+        }
+    }
+
+    private func stopGliding() {
+        guard let g = glide else { return }
+        g.cancel()
+        glide = nil
+        wheel(0, 0, momentum: .end)
+    }
+
+    /// macOS has no public call for a pinch. These are the fields its own trackpad events carry
+    /// (type 29, subtype 8); where a later macOS ignores them, nothing happens.
+    private func zoom(_ by: Double, _ stage: WireTouchStage) {
+        stopGliding()
+        func pinch(_ by: Double, _ phase: Int64) {
+            guard let e = CGEvent(source: nil), let type = CGEventType(rawValue: 29), let kind = CGEventField(rawValue: 110),
+                  let amount = CGEventField(rawValue: 113), let state = CGEventField(rawValue: 132) else { return }
+            e.type = type
+            e.setIntegerValueField(kind, value: 8)
+            e.setDoubleValueField(amount, value: by)
+            e.setIntegerValueField(state, value: phase)
+            out(e)
+        }
+        switch stage {
+        case .begin:
+            pinch(0, 1)
+            pinch(by, 2)
+        case .move: pinch(by, 2)
+        case .lift: pinch(0, 4)
+        }
     }
 
     /// A button must not stay pressed because the phone went away.
     func letGo() {
+        stopGliding()
         if isDown, let at = CGEvent(source: nil)?.location { post(.leftMouseUp, at) }
         (isDown, display) = (false, 0)
     }

@@ -52,6 +52,22 @@ public class PhoneTest implements Engine.Listener {
         Thread.sleep(800);
     }
 
+    /** All that two fingers did. A click among it would be wrong. */
+    private List<Wire.Scroll> untilLift() throws Exception {
+        List<Wire.Scroll> all = new ArrayList<>();
+        do {
+            Wire.Record r = await(Wire.Record.class, 5, x -> x instanceof Wire.Scroll || x instanceof Wire.Pointer);
+            if (r instanceof Wire.Scroll) all.add((Wire.Scroll) r);
+            else if (((Wire.Pointer) r).phase == Wire.PointerPhase.Down) throw new AssertionError("two fingers clicked");
+        } while (all.isEmpty() || all.get(all.size() - 1).stage != Wire.TouchStage.Lift);
+        return all;
+    }
+
+    private void fingers(String places) throws Exception {
+        String said = shell("CLASSPATH=$(pm path app.prop | cut -d: -f2) app_process / app.prop.Fingers " + places);
+        if (!said.isBlank()) System.out.println("  " + said.trim());
+    }
+
     /** From sending a tap to the first picture that shows its effect. */
     private long[] tapDelays(int stream, int y, int times) throws Exception {
         long[] took = new long[times];
@@ -624,6 +640,20 @@ public class PhoneTest implements Engine.Listener {
             if (down.buttons != 1) throw new AssertionError("button " + down.buttons);
             shell("input swipe 600 500 600 500 900");
             await(Wire.Pointer.class, 5, p -> p.phase == Wire.PointerPhase.Down && p.buttons == 2);
+            // Quickly up with two fingers, and apart.
+            in.clear();
+            fingers("500 800 700 800 500 300 700 300 200");
+            List<Wire.Scroll> all = untilLift();
+            Wire.Scroll up = all.get(all.size() - 1);
+            int far = all.stream().mapToInt(w -> w.dy).sum();
+            System.out.println("  two fingers 500 up: " + far + ", lifted at " + up.speedY + " a second");
+            if (Math.abs(far + 500) > 25 || up.zoom != null || up.speedY == null || up.speedY > -1200 || up.speedY < -5000) throw new AssertionError("wrong way or speed");
+            in.clear();
+            fingers("500 500 700 500 300 500 900 500 300");
+            all = untilLift();
+            double grown = all.stream().mapToDouble(w -> w.zoom == null ? 0 : 1 + w.zoom / 10000.0).reduce(1, (x, y) -> x * y);
+            System.out.println("  two fingers three times as far apart: " + grown);
+            if (Math.abs(grown - 3) > 0.1) throw new AssertionError("no pinch");
             in.clear();
             shell("input keyevent KEYCODE_BACK");
             await(Wire.StreamStop.class, 5, s -> s.stream == 7);

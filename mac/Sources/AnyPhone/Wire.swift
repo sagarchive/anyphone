@@ -12,6 +12,7 @@ enum WireSmsState: UInt8, WireField, CaseIterable, Sendable { case received, sen
 enum WirePointerPhase: UInt8, WireField, CaseIterable, Sendable { case down, move, up, cancel, hover }
 enum WireCodec: UInt8, WireField, CaseIterable, Sendable { case h264, h265, av1 }
 enum WireCaptureKind: UInt8, WireField, CaseIterable, Sendable { case photo, scan, sketch, markup }
+enum WireTouchStage: UInt8, WireField, CaseIterable, Sendable { case begin, move, lift }
 enum WireLinkState: UInt8, WireField, CaseIterable, Sendable { case away, connecting, connected }
 
 struct WireAction: WireRecord, Equatable, Sendable {
@@ -1036,6 +1037,7 @@ struct WirePointer: WireRecord, Equatable, Sendable {
     }
 }
 
+/// `stage`: from fingers on glass, so that it can glide on after them.
 struct WireScroll: WireRecord, Equatable, Sendable {
     static let kind: UInt8 = 89
     var stream: UInt32 = 0
@@ -1043,13 +1045,23 @@ struct WireScroll: WireRecord, Equatable, Sendable {
     var y: UInt16 = 0
     var dx: Int32 = 0
     var dy: Int32 = 0
+    var stage: WireTouchStage? = nil
+    /// With `Lift`: how fast the fingers were, in the units of `dx` per second.
+    var speedX: Int32? = nil
+    var speedY: Int32? = nil
+    /// Two fingers moving apart rather than along: growth since the last one, in 1/10000.
+    var zoom: Int32? = nil
     init() {}
-    init(stream: UInt32 = 0, x: UInt16 = 0, y: UInt16 = 0, dx: Int32 = 0, dy: Int32 = 0) {
+    init(stream: UInt32 = 0, x: UInt16 = 0, y: UInt16 = 0, dx: Int32 = 0, dy: Int32 = 0, stage: WireTouchStage? = nil, speedX: Int32? = nil, speedY: Int32? = nil, zoom: Int32? = nil) {
         self.stream = stream
         self.x = x
         self.y = y
         self.dx = dx
         self.dy = dy
+        self.stage = stage
+        self.speedX = speedX
+        self.speedY = speedY
+        self.zoom = zoom
     }
     func put(_ o: inout WireOut) {
         stream.put(&o)
@@ -1057,6 +1069,10 @@ struct WireScroll: WireRecord, Equatable, Sendable {
         y.put(&o)
         dx.put(&o)
         dy.put(&o)
+        stage.put(&o)
+        speedX.put(&o)
+        speedY.put(&o)
+        zoom.put(&o)
     }
     init(_ i: inout WireIn) throws {
         stream = try .init(&i)
@@ -1064,6 +1080,10 @@ struct WireScroll: WireRecord, Equatable, Sendable {
         y = try .init(&i)
         dx = try .init(&i)
         dy = try .init(&i)
+        stage = try .init(&i)
+        speedX = try .init(&i)
+        speedY = try .init(&i)
+        zoom = try .init(&i)
     }
 }
 

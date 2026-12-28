@@ -61,7 +61,7 @@ jobs:
             unset ANYPHONE_KEYSTORE_PASSWORD
           fi
           mkdir -p dist
-          ABIS="arm64-v8a x86_64" android/build.sh 0.5.2 dist/AnyPhone.apk
+          ABIS="arm64-v8a x86_64" android/build.sh 0.5.3 dist/AnyPhone.apk
           cargo build --release -p anyphone
           mkdir -p dist/test
           javac -nowarn -encoding UTF-8 -d dist/test android/src/app/anyphone/{Wire,WireIn,WireOut,Pipe,Engine,Pace,Slack,Qr}.java android/test/*.java
@@ -137,7 +137,7 @@ jobs:
           java -cp /tmp/t EngineTest target/release/anyphone
       - name: Build the test version and use every page
         run: |
-          ANYPHONE_ARCHS=arm64 SELFTEST=1 mac/build.sh 0.5.2 build/test dist/AnyPhone.apk
+          ANYPHONE_ARCHS=arm64 SELFTEST=1 mac/build.sh 0.5.3 build/test dist/AnyPhone.apk
           build/test/AnyPhone.app/Contents/MacOS/AnyPhone "$PWD/shots" "$PWD/mac/Tests/picture.h264" | tee mac.log
           if ! grep -q "ALL PASS" mac.log; then
             sleep 5; cat ~/Library/Logs/DiagnosticReports/AnyPhone* 2>/dev/null | head -c 6000 | tee -a mac.log
@@ -145,7 +145,7 @@ jobs:
           fi
       - name: Build the app
         run: |
-          mac/build.sh 0.5.2 build/app dist/AnyPhone.apk
+          mac/build.sh 0.5.3 build/app dist/AnyPhone.apk
           ditto -c -k --keepParent build/app/AnyPhone.app AnyPhone-mac.zip
       - if: always()
         uses: actions/upload-artifact@v4

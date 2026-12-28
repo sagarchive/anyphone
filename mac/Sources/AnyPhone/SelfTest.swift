@@ -179,6 +179,7 @@ enum SelfTest {
         try await looks(phone, seen)
         try await newer(phone, seen)
         try await besideThePhone(phone, seen)
+        await twoFingers()
         try await secondDisplay(phone, seen)
         try await mirror(phone, seen)
         model.toggleMicrophone()
@@ -617,6 +618,54 @@ enum SelfTest {
         beside.set(false)
     }
 
+    /// What two fingers on the phone become, read back the way an app gets it.
+    private static func twoFingers() async {
+        let hand = RemoteHand(), at = CGEvent(source: nil)?.location ?? .zero
+        var under: CGDirectDisplayID = CGMainDisplayID(), n: UInt32 = 0
+        CGGetDisplaysWithPoint(at, 1, &under, &n)
+        hand.display = under
+        var got: [NSEvent] = []
+        hand.caught = { e in NSEvent(cgEvent: e).map { got.append($0) } }
+        func send(_ stage: WireTouchStage, dy: Int32 = 0, speed: Int32? = nil, zoom: Int32? = nil) {
+            hand.scroll(WireScroll(stream: SecondDisplay.stream, dy: dy, stage: stage, speedX: speed == nil ? nil : 0, speedY: speed, zoom: zoom))
+        }
+        send(.begin, dy: 21)
+        for _ in 0..<9 { send(.move, dy: 21) }
+        await check("two fingers scroll as on a trackpad, to the pixel", seconds: 0) {
+            got.first?.phase == .began && got.dropFirst().allSatisfy { $0.phase == .changed } && got.reduce(0) { $0 + $1.scrollingDeltaY } == 105
+        }
+        got = []
+        let start = ContinuousClock.now
+        send(.lift, speed: 3000)
+        await check("the page glides on and comes to rest", seconds: 5) { got.last?.momentumPhase == .ended }
+        let glide = got.filter { $0.type == .scrollWheel && $0.momentumPhase != [] }, way = glide.reduce(0) { $0 + $1.scrollingDeltaY }
+        print("  \(Int(way)) points in \(ContinuousClock.now - start), \(glide.count) steps")
+        await check("as far as its speed says, in ever smaller steps", seconds: 0) {
+            abs(way - 600) < 30 && glide.first?.momentumPhase == .began && got.first?.phase == .ended
+                && glide.prefix(10).reduce(0) { $0 + $1.scrollingDeltaY } > glide.suffix(11).reduce(0) { $0 + $1.scrollingDeltaY }
+        }
+        got = []
+        send(.begin, dy: 20)
+        send(.lift, speed: -4000)
+        try? await Task.sleep(for: .milliseconds(100))
+        for p in [WirePointerPhase.hover, .down, .up] { hand.pointer(WirePointer(stream: SecondDisplay.stream, phase: p, x: 30000, y: 30000, buttons: p == .down ? 1 : 0)) }
+        let after = got.count
+        try? await Task.sleep(for: .milliseconds(100))
+        await check("a touch stops it, and is no click", seconds: 0) { got.count == after && !got.contains { $0.type == .leftMouseDown } && got.contains { $0.momentumPhase == .ended } }
+        hand.pointer(WirePointer(stream: SecondDisplay.stream, phase: .hover, x: 30000, y: 30000))
+        hand.pointer(WirePointer(stream: SecondDisplay.stream, phase: .down, x: 30000, y: 30000, buttons: 1))
+        await check("the next touch clicks again", seconds: 0) { got.last?.type == .leftMouseDown }
+        got = []
+        send(.begin, zoom: 300)
+        send(.move, zoom: 500)
+        send(.lift, zoom: 0)
+        await check("a pinch arrives as a pinch", seconds: 0) {
+            got.count == 4 && got.allSatisfy { $0.type == .magnify } && got.first?.phase == .began && got.last?.phase == .ended && abs(got.reduce(0) { $0 + $1.magnification } - 0.08) < 0.001
+        }
+        hand.caught = nil
+        hand.display = 0
+    }
+
     /// The Mac's new display, filmed, encoded, sent and decoded again as the phone would.
     private static func secondDisplay(_ phone: Engine, _ seen: Seen) async throws {
         let model = Model.shared, second = model.second
@@ -659,7 +708,21 @@ enum SelfTest {
         await check("touching the phone moves the mouse there", seconds: 3) { CGEvent(source: nil).map { hypot($0.location.x - b.midX, $0.location.y - b.midY) < 3 } == true }
         w.close()
         phone.send(WireStreamStop(stream: SecondDisplay.stream))
-        await check("the display goes with the phone") { second.state == .off && second.bounds == nil }
+        // Asked of macOS itself: a display kept by mistake would hold on to windows, and to its place.
+        func isListed(_ id: CGDirectDisplayID?) -> Bool {
+            var all = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0
+            CGGetOnlineDisplayList(16, &all, &n)
+            return id.map(all.prefix(Int(n)).contains) ?? false
+        }
+        let was = id.deviceDescription[.init("NSScreenNumber")] as? UInt32
+        await check("the display goes with the phone") { second.state == .off && second.bounds == nil && !isListed(was) }
+        second.toggle()
+        phone.send(WireDisplayReady(width: 2340, height: 1080, dpi: 420, fps: 60))
+        await check("and comes back the next time", seconds: 20) { second.state == .on && isListed(second.id) }
+        phone.send(WireDisplayReady(width: 2400, height: 1080, dpi: 420, fps: 60))
+        await check("also when the phone's screen changes its size", seconds: 20) { second.state == .on && second.bounds?.width == 1200 && isListed(second.id) }
+        phone.send(WireStreamStop(stream: SecondDisplay.stream))
+        await check("then it is gone again") { second.state == .off && !isListed(second.id) }
     }
 
     /// Red, green and blue in the middle of what the phone shows.

@@ -1,0 +1,19 @@
+<section class="module" {{app}}>
+    <h2>1. Get the app</h2>
+    <p>Skip this if AnyPhone is already installed. Your browser may ask you to allow installing it.</p>
+    <a href="/anyphone.apk">Download AnyPhone</a>
+  </section>
+  <section class="module">
+    <h2>2. Pair</h2>
+    <p id="how">Come back to this page after installing, then tap Pair.</p>
+    <a id="pair">Pair</a>
+  </section>
+  <script>
+    const code = location.hash.slice(1), pair = document.getElementById("pair");
+    if (/^ANYPHONE1:[A-Z2-7]+$/.test(code)) {
+      pair.href = "intent://pair?code=" + encodeURIComponent(code) + "#Intent;scheme=anyphone;package=app.anyphone;end";
+    } else {
+      pair.hidden = true;
+      document.getElementById("how").textContent = "This link is incomplete. Scan the code on the Mac again.";
+    }
+  </script>

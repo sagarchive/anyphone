@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Install AnyPhone on Mac and Android</title>
+<meta name="description" content="Step by step: install AnyPhone on your Mac and your Android phone, connect them, and fix what goes wrong.">
+<meta name="theme-color" content="#F3F0E9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="images/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+</head>
+<body class="guide">
+<a class="skip" href="#main">Skip to the page</a>
+<header class="top"><a class="mark" href="index.html">AnyPhone</a><nav aria-label="Page"><a href="#mac">Mac</a><a href="#android">Android</a><a href="#more">More with a cable</a><a href="#help">Help</a></nav></header>
+<main id="main">
+  <section>
+    <h1>Install AnyPhone</h1>
+    <p class="lead">Start with the Mac. It brings the phone app with it. Both need to be on the same Wi-Fi.</p>
+    <!-- GitHub leads these to the newest release. The names never change, so neither does this page. -->
+    <div class="downloads">
+      <a class="button solid" href="https://github.com/sagarchive/anyphone/releases/latest/download/AnyPhone.dmg"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg><span>Download for Mac<small>AnyPhone.dmg, 4 MB</small></span></a>
+      <a class="button" href="https://github.com/sagarchive/anyphone/releases/latest/download/AnyPhone.apk"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg><span>Download for Android<small>AnyPhone.apk, 0.7 MB</small></span></a>
+    </div>
+    <p class="fine">macOS 14 or later. Android 10 or later.</p>
+  </section>
+  <section id="mac" class="get-it">
+    <h2>On the Mac</h2>
+    <ol>
+      <li><b>Open the download</b> and drag AnyPhone to Applications.</li>
+      <li><b>Open AnyPhone.</b> If macOS says it cannot check the app, go to System Settings, Privacy &amp; Security, scroll down and choose Open Anyway. The button stays for about an hour after you tried.</li>
+      <li><b>Allow Local Network and Notifications</b> when macOS asks. Without Local Network it cannot find your phone.</li>
+      <li><b>Choose Add Phone.</b> A code appears.</li>
+    </ol>
+  </section>
+  <section id="android" class="get-it">
+    <h2>On the phone</h2>
+    <ol>
+      <li><b>Samsung only:</b> turn off Auto Blocker in Settings, Security and privacy, while you install.</li>
+      <li><b>Scan the code</b> on the Mac with the phone's camera and open the page.</li>
+      <li><b>Download AnyPhone</b> there, and allow your browser to install it.</li>
+      <li><b>Go back to the page and tap Pair.</b> If the six digits match on both screens, choose Allow on the Mac.</li>
+      <li><b>Tap Start</b> in the phone app and choose what the Mac may use.</li>
+      <li><b>Samsung only:</b> turn Auto Blocker on again.</li>
+    </ol>
+    <p class="fine">A switch is grey in Android's settings? Open Settings, Apps, AnyPhone, the menu at the top right, and choose Allow restricted settings.</p>
+  </section>
+  <section id="more" class="get-it">
+    <h2>More with a cable</h2>
+    <p class="lead">Only for talking through the Mac, app windows, and showing the screen while the phone is locked.</p>
+    <ol>
+      <li><b>Open About phone, Software information</b> and tap Build number seven times.</li>
+      <li><b>Go back to Developer options</b> and turn on USB debugging.</li>
+      <li><b>Connect the cable,</b> choose Set Up More in the Mac app's settings, and allow this Mac on the phone.</li>
+    </ol>
+    <p class="fine">After the phone restarts, connect the cable again. Talking through the Mac needs Android 13 or later, and some phones do not allow it.</p>
+  </section>
+  <section id="help" class="limits">
+    <h2>If something goes wrong</h2>
+    <ul>
+      <li><b>They do not find each other.</b> Use the same Wi-Fi, no guest network and no VPN. On the Mac, check Privacy &amp; Security, Local Network.</li>
+      <li><b>The link ends after a while.</b> Turn on Stay connected in the phone app. On Samsung, add AnyPhone to Never sleeping apps.</li>
+      <li><b>No notifications on the Mac.</b> Open System Settings, Notifications, AnyPhone, and allow them.</li>
+      <li><b>Android refuses an update.</b> Uninstall the old version, install the new one and pair again.</li>
+    </ul>
+  </section>
+</main>
+<footer><span>© 2026 Sagar Parmar</span><a href="mailto:dev.sagarparmar@gmail.com">Contact</a><a href="#main">Back to the top</a></footer>
+</body>
+</html>

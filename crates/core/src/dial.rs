@@ -1,0 +1,272 @@
+// crates/core/src/dial.rs
+// Copyright (c) 2026 Sagar Parmar. Free for noncommercial use only, see LICENSE.
+//! Keeping two devices connected.
+//!
+//! TCP doubles its retry interval after every loss, so a connection that sat through a 30 s Wi-Fi
+//! gap may stay quiet for another 20 s after the radio is back. Nothing can shorten that timer
+//! from outside, so on silence the dialing side opens a fresh connection next to the old one, and
+//! the first to authenticate wins.
+
+use std::io;
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::peer::{Link, Peer};
+use crate::secure::{self, Hello, Identity, Key, Secured};
+use crate::sys;
+
+const FIRST_TRY: Duration = Duration::from_millis(250);
+const SLOWEST_TRY: Duration = Duration::from_secs(2);
+/// After this long without an answer the peer is most likely elsewhere. Dialing every two seconds
+/// all day would drain a phone for nothing, so from here on the operating system's network events
+/// (`Peer::nudge`) do the work, with a rare attempt as a safety net.
+const EAGER_FOR: Duration = Duration::from_secs(60);
+const RARE_TRY: Duration = Duration::from_secs(60);
+
+/// Keeps `peer` connected by dialing it. Runs until the process ends.
+pub struct Dialer {
+    addrs: Arc<Mutex<Vec<SocketAddr>>>,
+    peer: Arc<Peer>,
+}
+
+impl Dialer {
+    pub fn spawn(
+        peer: Arc<Peer>,
+        me: Arc<Identity>,
+        name: String,
+        addrs: Vec<SocketAddr>,
+    ) -> io::Result<Self> {
+        let addrs = Arc::new(Mutex::new(addrs));
+        let learned = Arc::new(Mutex::new(None));
+        let bind = if has_v6(&addrs) { "[::]:0" } else { "0.0.0.0:0" };
+        let knocks = UdpSocket::bind(bind)?;
+        let port = knocks.local_addr()?.port();
+        let listening = peer.clone();
+        std::thread::Builder::new().name("anyphone-knock".into()).spawn({
+            let (a, l) = (addrs.clone(), learned.clone());
+            move || hear_knocks(&knocks, &listening, &a, &l)
+        })?;
+        let (p, a) = (peer.clone(), addrs.clone());
+        std::thread::Builder::new()
+            .name("anyphone-dial".into())
+            .spawn(move || dial_loop(&p, &me, &name, &a, &learned, port))?;
+        Ok(Self { addrs, peer })
+    }
+
+    /// New addresses, for example from Bonjour after the other device changed networks.
+    pub fn set_addrs(&self, addrs: Vec<SocketAddr>) {
+        *self.addrs.lock().unwrap_or_else(PoisonError::into_inner) = addrs;
+        self.peer.nudge();
+    }
+
+    /// Puts the address that just worked first and keeps a few older ones, such as the one at home.
+    /// Returns the new list if it changed.
+    pub fn worked(&self, addr: SocketAddr) -> Option<Vec<SocketAddr>> {
+        let mut addrs = self.addrs.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = put_first(&addrs, addr);
+        (new != *addrs).then(|| {
+            addrs.clone_from(&new);
+            new
+        })
+    }
+}
+
+fn put_first(addrs: &[SocketAddr], addr: SocketAddr) -> Vec<SocketAddr> {
+    std::iter::once(addr).chain(addrs.iter().copied().filter(|a| *a != addr)).take(4).collect()
+}
+
+fn has_v6(addrs: &Mutex<Vec<SocketAddr>>) -> bool {
+    addrs.lock().unwrap_or_else(PoisonError::into_inner).iter().any(SocketAddr::is_ipv6)
+}
+
+fn dial_loop(
+    peer: &Arc<Peer>,
+    me: &Identity,
+    name: &str,
+    addrs: &Mutex<Vec<SocketAddr>>,
+    learned: &Mutex<Option<SocketAddr>>,
+    knock_port: u16,
+) {
+    let mut patience = FIRST_TRY;
+    let mut seen = 0;
+    let mut eager_until = Instant::now() + EAGER_FOR;
+    let mut was_up = false;
+    loop {
+        let nudges = peer.wait_status(|link, _| link != Link::Up);
+        if peer.is_retired() {
+            return;
+        }
+        let started = Instant::now();
+        if nudges != seen {
+            (seen, patience, eager_until) = (nudges, FIRST_TRY, started + EAGER_FOR);
+        }
+        // Eager from the moment the link was lost, however long it had lasted.
+        if std::mem::take(&mut was_up) {
+            eager_until = started + EAGER_FOR;
+        }
+        let mut targets = addrs.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let new = *learned.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(new) = new.filter(|n| !targets.contains(n)) {
+            targets.insert(0, new);
+        }
+        targets.retain(|a| !sys::is_mobile(*a));
+        if targets.is_empty() {
+            // Away from home. The operating system says when there is another network.
+            peer.pause(RARE_TRY, nudges);
+            continue;
+        }
+        let share = patience / targets.len().max(1) as u32;
+        let connected = targets.iter().any(|addr| {
+            TcpStream::connect_timeout(addr, share)
+                .and_then(|s| secure::dial(s, me, &peer.key, None, &peer.hello(name, knock_port)))
+                .and_then(|c| peer.attach(c))
+                .is_ok()
+        });
+        if connected {
+            (patience, was_up) = (FIRST_TRY, true);
+        } else {
+            let gap = if started < eager_until { patience } else { RARE_TRY };
+            peer.pause(gap.saturating_sub(started.elapsed()), nudges);
+            patience = (patience * 2).min(SLOWEST_TRY);
+        }
+    }
+}
+
+/// A knock is a hint, never trusted: the worst a forged one can cause is one extra handshake, and
+/// it must carry a token only the paired device was told.
+///
+/// Where it came from is where the other device is now, also on a network neither has used before.
+fn hear_knocks(
+    socket: &UdpSocket,
+    peer: &Peer,
+    addrs: &Mutex<Vec<SocketAddr>>,
+    learned: &Mutex<Option<SocketAddr>>,
+) {
+    let mut buf = [0u8; 9];
+    while let Ok((n, from)) = socket.recv_from(&mut buf) {
+        if buf[..n] == peer.epoch.to_le_bytes() {
+            let known = addrs.lock().unwrap_or_else(PoisonError::into_inner).first().copied();
+            if let Some(known) = known {
+                *learned.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(SocketAddr::new(from.ip().to_canonical(), known.port()));
+            }
+            peer.nudge();
+        }
+    }
+}
+
+/// Run by the side that cannot dial: while it has something to deliver and the link is silent,
+/// it wakes the other side, which may not have noticed that anything is wrong.
+pub fn spawn_knocker(peer: Arc<Peer>) -> io::Result<()> {
+    std::thread::Builder::new().name("anyphone-knocker".into()).spawn(move || loop {
+        let nudges = peer.wait_status(|link, settled| link != Link::Up && !settled);
+        let (started, mut wait) = (Instant::now(), FIRST_TRY);
+        while peer.link() != Link::Up && !peer.is_settled() {
+            if let Some((addr, token)) = peer.knock_target() {
+                let _best_effort = knock(addr, token);
+            }
+            peer.pause(wait, nudges);
+            let slowest = if started.elapsed() < EAGER_FOR { SLOWEST_TRY } else { RARE_TRY };
+            wait = (wait * 2).min(slowest);
+        }
+    })?;
+    Ok(())
+}
+
+/// Tells the other side once that this one is reachable (again), also with nothing to deliver.
+pub fn knock_now(peer: &Peer) {
+    if let Some((addr, token)) = peer.knock_target() {
+        let _best_effort = knock(addr, token);
+        // On the phone's own hotspot the phone is the gateway, at an address nobody knew before.
+        if let Some(gateway) = sys::gateway().filter(|g| *g != addr.ip()) {
+            let _best_effort = knock(SocketAddr::new(gateway, addr.port()), token);
+        }
+    }
+}
+
+fn knock(addr: SocketAddr, token: u64) -> io::Result<usize> {
+    let bind = if addr.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+    UdpSocket::bind(bind)?.send_to(&token.to_le_bytes(), addr)
+}
+
+/// Decides who may connect.
+pub trait Gate: Send + Sync {
+    /// The QR secret while pairing is open.
+    fn secret(&self) -> Option<Key>;
+    /// Our hello for this device, or `None` to refuse it.
+    fn authorize(&self, key: &Key, pairing: bool) -> Option<Hello>;
+    fn connected(&self, conn: Secured);
+}
+
+/// Accepts connections until the listener is beyond saving.
+pub fn listen(listener: &TcpListener, me: &Arc<Identity>, gate: &Arc<dyn Gate>) -> io::Error {
+    let mut failures = 0;
+    loop {
+        let stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            // Running out of descriptors, or a caller that hung up, passes. Only an endless
+            // series means the socket itself is gone.
+            Err(e) => {
+                failures += 1;
+                if failures > 50 {
+                    return e;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+        };
+        failures = 0;
+        let (me, gate) = (me.clone(), gate.clone());
+        // One short-lived thread per handshake, so a stranger that connects and says nothing
+        // cannot hold up the real device.
+        let spawned = std::thread::Builder::new().name("anyphone-accept".into()).spawn(move || {
+            let secret = gate.secret();
+            let auth = |key: &Key, pairing| gate.authorize(key, pairing);
+            if let Ok(conn) = secure::accept(stream, &me, secret.as_ref(), auth) {
+                gate.connected(conn);
+            }
+        });
+        if let Err(e) = spawned {
+            return e;
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::peer::{Handler, Tuning};
+
+    struct Nobody;
+    impl Handler for Nobody {
+        fn on_message(&self, _peer: &Arc<Peer>, _message: crate::state::Message) {}
+    }
+
+    #[test]
+    fn the_address_that_worked_comes_first_and_home_is_kept() {
+        let [home, cafe]: [SocketAddr; 2] =
+            ["192.168.1.2:47800", "10.0.0.9:47800"].map(|a| a.parse().unwrap());
+        assert_eq!(put_first(&[home], cafe), [cafe, home]);
+        assert_eq!(put_first(&[cafe, home], home), [home, cafe]);
+        let many = [home, cafe, "10.0.0.1:1".parse().unwrap(), "10.0.0.2:1".parse().unwrap()];
+        assert_eq!(put_first(&many, "10.0.0.3:1".parse().unwrap()).len(), 4);
+    }
+
+    #[test]
+    fn a_knock_tells_where_the_other_device_is_now() {
+        let peer = Peer::new([7; 32], 5, Box::new(Nobody), Tuning::default());
+        let (addrs, learned) =
+            (Mutex::new(vec!["192.0.2.1:47800".parse().unwrap()]), Mutex::new(None));
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        let at = socket.local_addr().unwrap();
+        knock(at, peer.epoch ^ 1).unwrap();
+        hear_knocks(&socket, &peer, &addrs, &learned);
+        assert_eq!(*learned.lock().unwrap(), None, "a wrong token teaches nothing");
+        knock(at, peer.epoch).unwrap();
+        hear_knocks(&socket, &peer, &addrs, &learned);
+        assert_eq!(*learned.lock().unwrap(), Some("127.0.0.1:47800".parse().unwrap()));
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "anyphone-core"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+snow = { version = "0.10.3", default-features = false, features = ["ring-accelerated", "std"] }
+ring = "0.17.14"
+blake3 = "1.8.9"
+rustix = { version = "1.1.7", features = ["event", "net"] }
+libc = "0.2.192"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+tempfile = "3"
+blake3 = "1.8.9"

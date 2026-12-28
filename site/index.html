@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AnyPhone: your Android phone, on your Mac</title>
+<meta name="description" content="Answer calls, read texts, copy, send files and use your Android phone's screen from your Mac, over your own Wi-Fi. No account, no server.">
+<meta name="theme-color" content="#F3F0E9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="images/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<!-- The Mac's notch. It stays at the top and acts out what the page is telling. -->
+<div class="notch" id="notch" data-state="idle">
+  <div class="strip" aria-hidden="true"><span id="left"></span><i></i><span id="right"></span></div>
+  <div class="more" id="more" aria-live="polite"></div>
+</div>
+
+<header class="top">
+  <a class="mark" href="#">AnyPhone</a>
+  <nav aria-label="Page"><a href="#day">A day</a><a href="#buttons">Every button</a><a href="#needs">What it needs</a><a href="#private">Privacy</a><a class="get" href="#get">Get it</a></nav>
+</header>
+
+<main id="main">
+  <section class="hero" data-scene="call">
+    <h1>Your phone is ringing.<br>Stay where you are.</h1>
+    <p class="lead">AnyPhone brings your Android phone to your Mac: calls, texts, files, copied text, even its screen. Go on, answer it. It's at the top of this page.</p>
+    <div class="row"><a class="button solid" href="#get">Get AnyPhone</a><button class="button" id="ring" type="button">Ring again</button></div>
+    <p class="fine">No account and no server. Android 10 or later, macOS 14 or later.</p>
+  </section>
+
+  <figure class="window">
+    <picture><source srcset="images/phone-dark.png" media="(prefers-color-scheme: dark)"><img src="images/phone-light.png" width="1600" height="948" alt="The AnyPhone window on a Mac: the phone's battery, a button to show its screen, twelve labelled actions, and its latest messages"></picture>
+  </figure>
+
+  <section id="day" class="day">
+    <h2>One day, phone in the other room</h2>
+    <p class="lead">Scroll through it and watch the notch.</p>
+
+    <article data-scene="call"><time>9:12</time><div>
+      <h3>A call comes in while you type</h3>
+      <p>You see who it is in the notch. Answer there. With the <a href="#needs">optional cable setup</a> you also talk through the Mac. Getting up? Press Use Phone and the call moves to your hand.</p></div></article>
+
+    <article data-scene="code"><time>9:40</time><div>
+      <h3>The bank sends a code</h3>
+      <p>It shows up with a button that copies it. Paste, done. You never saw the lock screen.</p></div></article>
+
+    <article data-scene="copy"><time>11:05</time><div>
+      <h3>Copy on one, paste on the other</h3>
+      <p>Text and pictures, both ways, in about a quarter of a second. Try it:</p>
+      <div class="clip">
+        <label>On your Mac<textarea id="mac" rows="2" spellcheck="false">Platform 4, leaves 18:20</textarea></label>
+        <button class="button" id="copy" type="button">Copy</button>
+        <label>On your phone<output id="phone" for="mac">Nothing copied yet</output></label>
+      </div></div></article>
+
+    <article data-scene="file"><time>14:30</time><div>
+      <h3>The photo you need is on the phone</h3>
+      <p>Open Photos in AnyPhone and copy it to the Mac. The other way, drop a file on the AnyPhone window and it goes to the phone. 40 MB took four seconds.</p></div></article>
+
+    <article data-scene="ride"><time>18:02</time><div>
+      <h3>Your ride is four minutes away</h3>
+      <p>Rides, deliveries and timers count down in the menu bar, so you don't keep picking up the phone to look.</p></div></article>
+
+    <article data-scene="away"><time>18:06</time><div>
+      <h3>You leave. It lets go.</h3>
+      <p>Away from home the phone stops looking for your Mac, so it doesn't use your mobile data or your battery for it. Back on your Wi-Fi, they find each other by themselves.</p></div></article>
+  </section>
+
+  <section id="buttons" class="buttons">
+    <h2>What every button does</h2>
+    <p class="lead">In a few words each, so you never have to guess.</p>
+    <div class="groups">
+      <div><h3>During a call</h3><dl>
+        <dt>Answer</dt><dd>Take the call. You talk on the phone, or through the Mac after the cable setup</dd>
+        <dt>Silence</dt><dd>Stop the ringing, keep the call</dd>
+        <dt>Decline</dt><dd>Turn the call down</dd>
+        <dt>Message</dt><dd>Turn it down with a text such as "I'll call you later"</dd>
+        <dt>Mute</dt><dd>They stop hearing you until you press it again</dd>
+        <dt>Use Phone</dt><dd>Move the call to the phone. Use Mac brings it back</dd>
+        <dt>Less Noise</dt><dd>Opens macOS's own filter for background noise</dd>
+        <dt>End</dt><dd>Hang up</dd></dl></div>
+      <div><h3>Use with this Mac</h3><dl>
+        <dt>Show Screen</dt><dd>The phone's screen in a window. Click, scroll and type in it</dd>
+        <dt>Display</dt><dd>The phone becomes a small second screen</dd>
+        <dt>Camera</dt><dd>See the phone's camera on the Mac</dd>
+        <dt>Mic</dt><dd>Hear the phone's microphone on the Mac</dd>
+        <dt>Keyboard</dt><dd>Use the Mac's mouse and keyboard on the phone</dd></dl></div>
+      <div><h3>Send and capture</h3><dl>
+        <dt>Send</dt><dd>Send files to the phone</dd>
+        <dt>Photo</dt><dd>Take one with the phone, paste it on the Mac</dd>
+        <dt>Scan</dt><dd>Photograph a page, get it flat and straight</dd>
+        <dt>Sketch</dt><dd>Draw on the phone, paste it on the Mac</dd></dl></div>
+      <div><h3>On the phone</h3><dl>
+        <dt>Find</dt><dd>Make the phone ring, even on silent</dd>
+        <dt>Ringer</dt><dd>Choose ring, vibrate or silent</dd>
+        <dt>Do Not Disturb</dt><dd>No calls or alerts on the phone</dd>
+        <dt>Torch</dt><dd>The phone's light, on or off</dd>
+        <dt>Lock</dt><dd>Lock the phone's screen</dd></dl></div>
+    </div>
+  </section>
+
+  <section id="needs" class="needs">
+    <h2>What it asks for, and why</h2>
+    <p class="lead">Every permission belongs to a feature. Say no and only that feature stays off. You can change your mind later in the settings of the phone or the Mac.</p>
+    <div class="groups">
+      <div><h3>On the phone</h3><dl>
+        <dt>Stay connected</dt><dd>Keeps the link to your Mac while the phone sleeps<small>You turn it on in the app</small></dd>
+        <dt>Alerts</dt><dd>Tells you about received files, and asks before the Mac uses the screen or camera<small>You turn it on in the app, Android 13 or later</small></dd>
+        <dt>Notifications</dt><dd>Shows them on the Mac, lets you answer, and controls what is playing<small>You turn it on in the app</small></dd>
+        <dt>Texts</dt><dd>Reads and sends messages, with names from your contacts<small>You turn it on in the app</small></dd>
+        <dt>Calls</dt><dd>Shows who is calling. Lets you answer, decline and dial from the Mac<small>You turn it on in the app</small></dd>
+        <dt>Accessibility</dt><dd>Lets the Mac's mouse and keyboard work on the phone, and notices what you copy. For web pages, it reads the address<small>You turn it on as "Mouse and keyboard" or "Web pages"</small></dd>
+        <dt>All files</dt><dd>Lets you browse the phone's files and photos in a Mac window<small>You turn it on as "Files and photos"</small></dd>
+        <dt>Camera, mic</dt><dd>Photos, page scans, and the live camera or microphone on the Mac<small>When you turn it on, or first use it</small></dd>
+        <dt>Screen</dt><dd>Shows the phone's screen on the Mac<small>Android asks when you start, and again after the phone locks</small></dd>
+        <dt>Do Not Disturb</dt><dd>Lets the Mac change the ringer and turn on Do Not Disturb<small>You turn it on as "Silence from the Mac"</small></dd></dl></div>
+      <div><h3>On the Mac</h3><dl>
+        <dt>Local network</dt><dd>Finds your phone and talks to it<small>When macOS first asks</small></dd>
+        <dt>Notifications</dt><dd>Shows the phone's notifications<small>When macOS first asks</small></dd>
+        <dt>Microphone</dt><dd>Carries your voice when you talk through the Mac<small>Once, after the cable setup below</small></dd>
+        <dt>Accessibility</dt><dd>Moves the mouse from the Mac over to the phone, and lets you touch the second display<small>When you first turn that on</small></dd>
+        <dt>Screen recording</dt><dd>Sends the picture of the second display to the phone<small>When you first use Display</small></dd>
+        <dt>Browser control</dt><dd>Passes the web page you have open to the phone<small>When you first use web pages</small></dd>
+        <dt>Open at login</dt><dd>Connects without you opening the app<small>On after the first phone is added. Turn it off in Settings</small></dd></dl></div>
+    </div>
+    <div class="cable">
+      <h3>With a cable, only if you want more</h3>
+      <p>Android lets no ordinary app do these things. AnyPhone needs USB debugging and about two minutes with a cable for them:</p>
+      <ul><li>Talk through the Mac during a call (Android 13 or later, not every phone)</li><li>Open phone apps in windows of their own</li><li>Show the screen while the phone is locked, and without a question each time</li></ul>
+      <p>After the phone restarts, connect the cable again to bring them back. Everything else works without the cable and without debugging.</p>
+    </div>
+  </section>
+
+  <section id="private" class="private">
+    <h2>There is nobody in the middle</h2>
+    <div class="path" role="img" aria-label="Your phone and your Mac, joined directly by your Wi-Fi"><b>Your phone</b><span>your Wi-Fi, encrypted</span><b>Your Mac</b></div>
+    <p>The two talk directly to each other. There is no account to make and no server of ours that your messages pass through. You pair them once by comparing six digits on both screens. Remove one, and it is out.</p>
+    <p>Copied passwords stay where they are: what a password manager marks as secret is never sent.</p>
+  </section>
+
+  <section class="measured">
+    <h2>Measured, not promised</h2>
+    <dl class="numbers">
+      <div><dt>0.3 s</dt><dd>from opening the Mac app to being connected</dd></div>
+      <div><dt>0.13%</dt><dd>of the phone's battery use went to the app over a day of testing</dd></div>
+      <div><dt>0.14 to 0.29 s</dt><dd>from copying on the phone to pasting on the Mac</dd></div>
+    </dl>
+    <p class="fine">Galaxy S24 Ultra and MacBook Air on one home Wi-Fi, December 2026. The battery figure leaves out the optional helper that carries call sound. Your phone and network will differ.</p>
+  </section>
+
+  <section class="limits">
+    <h2>What it can't do</h2>
+    <ul>
+      <li><b>Work from another place.</b> Phone and Mac have to be on the same network.</li>
+      <li><b>Talk through the Mac on every phone.</b> It needs Android 13, a cable setup that is repeated after each restart, and a phone whose maker allows it. Seeing and answering calls works without all that.</li>
+      <li><b>Be a webcam in other apps.</b> The camera shows in AnyPhone's own window.</li>
+      <li><b>Promise your model.</b> It has been tested on a Galaxy S24 Ultra. Other phones with Android 10 or later should work, and may differ in details.</li>
+    </ul>
+  </section>
+
+  <section id="get" class="get-it">
+    <h2>Three steps, once</h2>
+    <ol>
+      <li><b>Open AnyPhone on the Mac.</b> It shows a code.</li>
+      <li><b>Scan it with the phone's camera.</b> The page that opens has the phone app.</li>
+      <li><b>Compare six digits.</b> If they match on both screens, click Allow.</li>
+    </ol>
+    <!-- GitHub leads these to the newest release. The names never change, so neither does this page. -->
+    <div class="downloads">
+      <a class="button solid" href="https://github.com/sagarchive/anyphone/releases/latest/download/AnyPhone.dmg"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg><span>Download for Mac<small>AnyPhone.dmg, 4 MB</small></span></a>
+      <a class="button" href="https://github.com/sagarchive/anyphone/releases/latest/download/AnyPhone.apk"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg><span>Download for Android<small>AnyPhone.apk, 0.7 MB</small></span></a>
+    </div>
+    <p class="fine">Start with the Mac app: it hands the phone app to your phone when you scan the code. macOS 14 or later, Apple silicon or Intel. Android 10 or later.</p>
+    <p class="fine"><a href="install.html">Install guide for Mac and Android</a></p>
+  </section>
+</main>
+
+<footer><span>© 2026 Sagar Parmar</span><a href="mailto:dev.sagarparmar@gmail.com">Contact</a><a href="install.html">Install</a><a href="#main">Back to the top</a></footer>
+<script src="site.js"></script>
+</body>
+</html>

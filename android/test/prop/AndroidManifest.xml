@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- android/test/prop/AndroidManifest.xml: an app for the emulator test to act on. Never shipped. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.prop">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application android:label="Prop" android:theme="@android:style/Theme.DeviceDefault.Light">
+        <activity android:name=".Stage" android:exported="true" android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <receiver android:name=".Cue" android:exported="false" />
+    </application>
+</manifest>

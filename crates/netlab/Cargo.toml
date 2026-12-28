@@ -1,0 +1,14 @@
+[package]
+name = "netlab"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+# Linux-only measuring tool; not shipped. It needs raw system calls and may stop on any surprise.
+[dependencies]
+anyphone-core = { path = "../core" }
+libc = "0.2.192"
+
+[lints.clippy]
+unwrap_used = "allow"

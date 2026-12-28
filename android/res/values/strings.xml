@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="touch_why">Lets you use this phone with your Mac\'s mouse and keyboard while you mirror it, and notices when you copy something so it can be pasted on the Mac. If you turn on Web pages, it also reads the address shown in your browser and sends it to your own Mac. Nothing else on the screen is stored or sent anywhere.</string>
+</resources>

@@ -18,6 +18,7 @@
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSHumanReadableCopyright</key><string>© 2026 Sagar Parmar. All rights reserved.</string>
 	<key>ATSApplicationFontsPath</key><string>Fonts</string>
+	<key>NSBluetoothAlwaysUsageDescription</key><string>So that this Mac finds your phone when there is no Wi-Fi for both.</string>
 	<key>NSAppleEventsUsageDescription</key><string>So that you can go on with the web page in front on your phone.</string>
 	<key>NSMicrophoneUsageDescription</key><string>So that you can talk through this Mac during phone calls.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>AnyPhone talks to your phone directly over your own network.</string>

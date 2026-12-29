@@ -47,6 +47,7 @@ final class CallSound {
     private volatile boolean wanted;
     private volatile AudioRecord from;
     private volatile AudioTrack to;
+    private Thread listening, speaking;
 
     CallSound(Context context, Helper out) {
         this.context = context;
@@ -89,8 +90,10 @@ final class CallSound {
             to.play();
             if (!isCall(from) || !isCall(to)) throw new IllegalStateException("not connected to the call");
             quieten(true);
-            run("call-from", () -> listen(from));
-            run("call-to", () -> speak(to));
+            AudioRecord r = from;
+            AudioTrack t = to;
+            listening = run("call-from", () -> listen(r), r::release);
+            speaking = run("call-to", () -> speak(t), t::release);
             tell(true, null);
             Log.i(LinkService.TAG, "call sound: here after " + (SystemClock.uptimeMillis() - began) + " ms");
         } catch (ReflectiveOperationException | RuntimeException e) {
@@ -188,12 +191,36 @@ final class CallSound {
         return b.build();
     }
 
-    private static void run(String name, Runnable r) {
+    /** Whoever uses a sound device also releases it. Released by another thread in the middle of a write, it crashes. */
+    static Thread run(String name, Runnable r, Runnable release) {
         Thread t = new Thread(() -> {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
-            r.run();
+            try {
+                r.run();
+            } finally {
+                release.run();
+            }
         }, name);
         t.start();
+        return t;
+    }
+
+    /** `halt` wakes the thread; it then releases its device. Without a thread nobody else would. */
+    static void end(Thread user, Runnable halt, Runnable release) {
+        try {
+            halt.run();
+        } catch (IllegalStateException e) {
+            // It has ended by itself.
+        }
+        if (user == null) {
+            release.run();
+            return;
+        }
+        try {
+            user.join(300);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void listen(AudioRecord r) {
@@ -258,8 +285,9 @@ final class CallSound {
         voice.clear();
         // Also when nothing was on: the driver must never keep a microphone muted.
         quieten(false);
-        if (r != null) r.release();
-        if (t != null) t.release();
+        if (r != null) end(listening, r::stop, r::release);
+        if (t != null) end(speaking, t::pause, t::release);
+        listening = speaking = null;
         if (Build.VERSION.SDK_INT >= 33 && audio.getMode() == AudioManager.MODE_CALL_REDIRECT) {
             audio.setMode(AudioManager.MODE_NORMAL);
         }

@@ -19,6 +19,8 @@ use crate::wire::{Class, Frame, MAX_BODY, MAX_HEADER};
 /// usual hiccups; a false alarm only costs one spare handshake, because the old connection stays
 /// in use until a new one has fully authenticated.
 pub const SILENCE: Duration = Duration::from_millis(600);
+/// Silence this long, with something unanswered: the other device is not there, and the app should say so.
+const GONE: Duration = Duration::from_secs(8);
 
 /// Frames per write. Costs no latency beyond `Tuning::unsent`, which already allows this much.
 const BATCH: usize = 3;
@@ -209,6 +211,14 @@ impl Peer {
         self.status.notify_all();
     }
 
+    /// After a nudge: if nothing was heard within `patience`, the old connection is closed, so that the app
+    /// learns that the other device is gone. An idle link would not notice by itself.
+    pub fn drop_if_silent(&self, patience: Duration) {
+        if !self.wait_up(patience) && self.link() == Link::Silent {
+            self.disconnect();
+        }
+    }
+
     /// Blocks until `ready(link, settled)`. Returns a nudge counter to pass to `pause`.
     pub fn wait_status(&self, ready: impl Fn(Link, bool) -> bool) -> u64 {
         let not_yet =
@@ -396,6 +406,9 @@ impl Peer {
                     return Ok(());
                 }
                 let patience = self.check_silence(&mut s, Instant::now());
+                if s.state.silent_for(Instant::now()).is_some_and(|quiet| quiet >= GONE) {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
                 if !ready || s.state.has_work(Instant::now()) {
                     break;
                 }

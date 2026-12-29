@@ -43,6 +43,7 @@ No account, and no server in between.
 | **Show the screen** | In a window with sound. Android asks each time | 🟡 |
 | **Phone as second display** | An extra Mac display with touch, up to 120 Hz | 🟡 |
 | **Mouse and keyboard** | Control the phone with the Mac's | 🟡 |
+| **Connect without Wi-Fi** | The Mac finds the phone over Bluetooth and joins a small network of its own. No internet on the Mac meanwhile. Android 13 or later | 🟡 |
 | **Ringer and Do Not Disturb** | Switched from the Mac | 🟡 |
 | **Talk through the Mac** | The Mac's microphone and speakers during a call. Android 13 or later, not every phone | 🟠 |
 | **App windows** | Each phone app in a Mac window of its own | 🟠 |
@@ -59,7 +60,7 @@ No account, and no server in between.
 2. Scan the code with the phone's camera. The page that opens has the phone app.
 3. Compare the six digits on both screens and choose **Allow**.
 
-Both devices need the same network. Your phone's own hotspot works too. The [install guide](INSTALL.md) covers the
+Both devices need the same network the first time. Your phone's own hotspot works too. The [install guide](INSTALL.md) covers the
 questions macOS and Android ask on the way.
 
 ### More with a cable
@@ -91,7 +92,7 @@ Measured on a Galaxy S24 Ultra and a MacBook Air:
 
 ## Limits
 
-- Phone and Mac have to be on the same network.
+- Phone and Mac have to be on the same network, or close to each other for **Connect Without Wi-Fi**.
 - Banking apps and some video services forbid showing their screen, so it stays black.
 - The phone's camera appears in AnyPhone's window. It is not a webcam for other apps.
 - Chats from messaging services can be answered from their notifications, but not read as conversations.

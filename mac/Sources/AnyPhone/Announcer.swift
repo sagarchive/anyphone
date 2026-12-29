@@ -31,7 +31,7 @@ final class Announcer {
                 guard let self else { return }
                 let now = gateways.map { "\(Self.addresses()) \($0)" }
                 defer { self.network = now }
-                if now != nil, now != self.network { changed() }
+                if now != self.network { changed() }
             } }
         }
         m.start(queue: .main)

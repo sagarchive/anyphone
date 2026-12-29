@@ -619,6 +619,42 @@ struct WireRing: WireRecord, Equatable, Sendable {
     }
 }
 
+/// From the Mac: what it proves itself with over Bluetooth when there is no Wi-Fi both can use, and whether the phone's own network is still in use.
+struct WireNearby: WireRecord, Equatable, Sendable {
+    static let kind: UInt8 = 66
+    var key: Data = Data()
+    var open: Bool = false
+    init() {}
+    init(key: Data = Data(), open: Bool = false) {
+        self.key = key
+        self.open = open
+    }
+    func put(_ o: inout WireOut) {
+        key.put(&o)
+        open.put(&o)
+    }
+    init(_ i: inout WireIn) throws {
+        key = try .init(&i)
+        open = try .init(&i)
+    }
+}
+
+/// From the phone: whether it can be found that way.
+struct WireNearbyState: WireRecord, Equatable, Sendable {
+    static let kind: UInt8 = 67
+    var on: Bool = false
+    init() {}
+    init(on: Bool = false) {
+        self.on = on
+    }
+    func put(_ o: inout WireOut) {
+        on.put(&o)
+    }
+    init(_ i: inout WireIn) throws {
+        on = try .init(&i)
+    }
+}
+
 struct WireHotspot: WireRecord, Equatable, Sendable {
     static let kind: UInt8 = 63
     var ssid: String = ""
@@ -1644,6 +1680,7 @@ struct WireForget: WireRecord, Equatable, Sendable {
     }
 }
 
+/// Where the other device is now. The side that is called knocks there; the ports do not matter then.
 struct WireAddresses: WireRecord, Equatable, Sendable {
     static let kind: UInt8 = 208
     var addrs: [String] = []
@@ -1937,6 +1974,8 @@ func decodeWire(kind: UInt8, _ body: Data) throws -> (any WireRecord)? {
     case 63: return try WireHotspot(&i)
     case 64: return try WireLink(&i)
     case 65: return try WirePage(&i)
+    case 66: return try WireNearby(&i)
+    case 67: return try WireNearbyState(&i)
     case 72: return try WireListWanted(&i)
     case 73: return try WireListing(&i)
     case 74: return try WireFetch(&i)

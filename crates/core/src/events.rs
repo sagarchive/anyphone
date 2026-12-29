@@ -116,6 +116,11 @@ record! {
         lock: Option<bool>,
     }
     Ring { on: bool }
+    /// From the Mac: what it proves itself with over Bluetooth when there is no Wi-Fi both can use, and
+    /// whether the phone's own network is still in use.
+    Nearby { key: Bytes, open: bool }
+    /// From the phone: whether it can be found that way.
+    NearbyState { on: bool }
     Hotspot { ssid: String, password: String }
     Link { url: String }
     /// The web page open on this device right now, so that the other can go on with it. Without an
@@ -235,6 +240,8 @@ events! { Event
     63 Normal Hotspot(Hotspot);
     64 Normal Link(Link);
     65 Normal Page(Page);
+    66 Normal Nearby(Nearby);
+    67 Normal NearbyState(NearbyState);
     72 Normal ListWanted(ListWanted);
     73 Normal Listing(Listing);
     74 Normal Fetch(Fetch);

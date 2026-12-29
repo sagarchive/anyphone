@@ -17,7 +17,8 @@ struct PhoneModule: View {
             HStack(alignment: .top, spacing: Space.edge) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(phone.name).font(.display).lineLimit(1).frame(height: 24)
-                    Text(isTarget ? "Let go to send" : isHere ? network : "Not reachable").foregroundStyle(Ink.soft).lineLimit(1).frame(height: 20)
+                    Text(isTarget ? "Let go to send" : isHere ? network : nearbyState ?? "Not reachable").foregroundStyle(Ink.soft).lineLimit(1).frame(height: 20)
+                        .help(isHere && Nearby.isSlow ? "This Mac is on 2.4 GHz. If your router also offers 5 GHz, choose that in the Wi-Fi menu: pictures and calls have more room there." : "")
                 }
                 Spacer(minLength: 0)
                 if let s {
@@ -36,7 +37,10 @@ struct PhoneModule: View {
             }
             Spacer(minLength: Space.inside)
             HStack(spacing: Space.gap) {
-                if let a = all["Screen"] { button("Show Screen", a, .solid).frame(maxWidth: .infinity) }
+                if !isHere, nearby.canReach(phone) {
+                    Button { nearbyState == nil ? nearby.start() : nearby.stop() } label: { Text(nearbyState == nil ? "Connect Without Wi-Fi" : "Cancel").font(.name).lineLimit(1).frame(maxWidth: .infinity, minHeight: 36) }
+                        .buttonStyle(Press(look: nearbyState == nil ? .solid : .quiet, radius: Space.gap)).help("Joins a small network of the phone. This Mac has no internet meanwhile.")
+                } else if let a = all["Screen"] { button("Show Screen", a, .solid).frame(maxWidth: .infinity) }
                 if let a = all["Find"] { button(a.title, a, a.isLive ? .critical : .quiet).frame(width: 96) }
             }
         }
@@ -50,8 +54,13 @@ struct PhoneModule: View {
             .buttonStyle(Press(look: look, radius: Space.gap)).disabled(!a.isEnabled).help(a.help ?? title)
     }
 
+    private var nearby: Nearby { Model.shared.nearby }
+    private var nearbyState: String? { if case .busy(let what) = nearby.state { what } else { nil } }
+
     private var network: String {
-        switch phone.status?.network {
+        if nearby.state == .on { return "Connected, without Wi-Fi" }
+        if Nearby.isSlow { return "Connected, on slow Wi-Fi" }
+        return switch phone.status?.network {
         case .wifi: "Connected, on Wi-Fi"
         case .mobile5g: "Connected, on 5G"
         case .mobile4g: "Connected, on 4G"

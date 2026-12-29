@@ -538,6 +538,39 @@ public final class Wire {
         }
     }
 
+    /** From the Mac: what it proves itself with over Bluetooth when there is no Wi-Fi both can use, and whether the phone's own network is still in use. */
+    public static final class Nearby implements Record {
+        public static final int KIND = 66;
+        public byte[] key = new byte[0];
+        public boolean open;
+        @Override public int kind() { return KIND; }
+        @Override public void put(WireOut o) {
+            o.bytes(key);
+            o.bool(open);
+        }
+        static Nearby get(WireIn i) {
+            Nearby r = new Nearby();
+            r.key = i.bytes();
+            r.open = i.bool();
+            return r;
+        }
+    }
+
+    /** From the phone: whether it can be found that way. */
+    public static final class NearbyState implements Record {
+        public static final int KIND = 67;
+        public boolean on;
+        @Override public int kind() { return KIND; }
+        @Override public void put(WireOut o) {
+            o.bool(on);
+        }
+        static NearbyState get(WireIn i) {
+            NearbyState r = new NearbyState();
+            r.on = i.bool();
+            return r;
+        }
+    }
+
     public static final class Hotspot implements Record {
         public static final int KIND = 63;
         public String ssid = "";
@@ -1442,6 +1475,7 @@ public final class Wire {
         }
     }
 
+    /** Where the other device is now. The side that is called knocks there; the ports do not matter then. */
     public static final class Addresses implements Record {
         public static final int KIND = 208;
         public ArrayList<String> addrs = new ArrayList<>();
@@ -1705,6 +1739,8 @@ public final class Wire {
             case 63: return Hotspot.get(i);
             case 64: return Link.get(i);
             case 65: return Page.get(i);
+            case 66: return Nearby.get(i);
+            case 67: return NearbyState.get(i);
             case 72: return ListWanted.get(i);
             case 73: return Listing.get(i);
             case 74: return Fetch.get(i);

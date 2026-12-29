@@ -8,7 +8,7 @@
 //! the first to authenticate wins.
 
 use std::io;
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -72,7 +72,8 @@ impl Dialer {
     }
 }
 
-fn put_first(addrs: &[SocketAddr], addr: SocketAddr) -> Vec<SocketAddr> {
+/// The newest first, and a few older ones: at home the one from there still holds.
+pub fn put_first(addrs: &[SocketAddr], addr: SocketAddr) -> Vec<SocketAddr> {
     std::iter::once(addr).chain(addrs.iter().copied().filter(|a| *a != addr)).take(4).collect()
 }
 
@@ -182,6 +183,13 @@ pub fn knock_now(peer: &Peer) {
         if let Some(gateway) = sys::gateway().filter(|g| *g != addr.ip()) {
             let _best_effort = knock(SocketAddr::new(gateway, addr.port()), token);
         }
+    }
+}
+
+/// The same, where the app knows the other device to be.
+pub fn knock_at(peer: &Peer, at: IpAddr) {
+    if let Some((addr, token)) = peer.knock_target() {
+        let _best_effort = knock(SocketAddr::new(at, addr.port()), token);
     }
 }
 

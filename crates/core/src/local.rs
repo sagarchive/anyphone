@@ -28,6 +28,7 @@ record! {
     /// The operating system reported a network change.
     NetworkChanged { unused: Option<bool> }
     Forget { unused: Option<bool> }
+    /// Where the other device is now. The side that is called knocks there; the ports do not matter then.
     Addresses { addrs: Vec<String> }
     StopStream { stream: u32 }
     // ---- engine to app ----

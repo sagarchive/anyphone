@@ -96,6 +96,8 @@ final class Model {
     @ObservationIgnored let voice = Voice()
     let beside = Beside()
     let second = SecondDisplay()
+    let nearby = Nearby()
+    @ObservationIgnored private(set) var port: UInt16 = 0
     let pages = WebPages()
     let widgets = Widgets()
     @ObservationIgnored private let live = LiveRouter()
@@ -188,7 +190,9 @@ final class Model {
 
     func take(_ device: UInt8, _ record: any WireRecord) {
         switch record {
-        case let r as WireReady: announcer.start(id: r.id, port: Int32(r.port))
+        case let r as WireReady:
+            port = r.port
+            announcer.start(id: r.id, port: Int32(r.port))
         case let r as WirePairingOffer: pairing = .showing(code: r.code, page: r.page)
         case let r as WirePairingRequest: pairing = .asking(name: r.name, check: r.check)
         case let r as WireDevice: update(device, r)
@@ -220,6 +224,7 @@ final class Model {
         case is WireUnpaired:
             problem = "\(phones.first { $0.number == device }?.name ?? "Your phone") removed this Mac. Pair again to use them together."
             drop(device)
+        case let r as WireNearbyState: if let i = index(device) { nearby.take(r, from: phones[i]) }
         case let r as WireRing: Alarm.shared.set(r.on)
         case let r as WireDisplayReady: second.open(r)
         case let r as WireKeyframeWanted: if r.stream == SecondDisplay.stream { second.keyWanted(linkIsSlow: false) }
@@ -311,6 +316,7 @@ final class Model {
         watchClipboard()
         guard d.link == .connected, was != .connected else { return }
         problem = nil
+        if let i = index(number) { nearby.connected(phones[i]) }
         widgets.connected()
         #if !SELFTEST
         // From the first phone on, this Mac is found without opening anything. Settings can undo it.
@@ -600,6 +606,7 @@ final class Model {
     private func drop(_ number: UInt8) {
         send(WireForget(), to: number)
         if let p = phones.first(where: { $0.number == number }), p.link == .connected { dropped() }
+        phones.first { $0.number == number }.map(nearby.forget)
         phones.removeAll { $0.number == number }
         watchClipboard()
     }

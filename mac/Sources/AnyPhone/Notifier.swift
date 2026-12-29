@@ -22,7 +22,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
         // Coming back from System Settings, most likely.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { self.check() }
+            MainActor.assumeIsolated {
+                self.check()
+                Model.shared.nearby.look()
+            }
         }
     }
 

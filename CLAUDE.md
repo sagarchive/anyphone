@@ -29,11 +29,11 @@ cargo test --release --workspace --exclude netlab     # netlab needs Linux
 cargo clippy --release --workspace --exclude netlab --all-targets -- -D warnings
 python3 scripts/wire.py --check
 cargo build --release -p anyphone && scripts/e2e.sh
-android/build.sh 0.5.3 dist/AnyPhone.apk      # ANDROID_HOME, ANDROID_NDK_HOME
-mac/build.sh 0.5.3 dist dist/AnyPhone.apk     # ANYPHONE_ARCHS=arm64 for one architecture
-SELFTEST=1 mac/build.sh 0.5.3 build/test dist/AnyPhone.apk
+android/build.sh 0.5.4 dist/AnyPhone.apk      # ANDROID_HOME, ANDROID_NDK_HOME
+mac/build.sh 0.5.4 dist dist/AnyPhone.apk     # ANYPHONE_ARCHS=arm64 for one architecture
+SELFTEST=1 mac/build.sh 0.5.4 build/test dist/AnyPhone.apk
 build/test/AnyPhone.app/Contents/MacOS/AnyPhone "$PWD/build/shots" "$PWD/mac/Tests/picture.h264"
-scripts/release.sh 0.5.3                      # everything a release needs, in dist/release
+scripts/release.sh 0.5.4                      # everything a release needs, in dist/release
 ```
 
 ## Rules
@@ -56,6 +56,12 @@ scripts/release.sh 0.5.3                      # everything a release needs, in d
   side also knocks. The phone never tries over mobile data.
 - **Call sound** needs the shell helper, Android 13 and a modem that allows it. macOS refuses the phone's
   Bluetooth voice link, also on Apple's N1 chip. `Slack` waits only as long as Wi-Fi has been seen to hold sound back.
+- **Connect without Wi-Fi** (`Nearby`): Bluetooth only introduces the two, an Android local-only network carries the rest.
+  Its key travels over the encrypted link while they are connected. The first search for so young a network often
+  misses it, hence four tries; the Mac's address goes to the phone over Bluetooth, because a knock fails once the
+  phone's engine has restarted. Samsung switches Wi-Fi back on at home after 3 s, which spoils tests.
+- **A lost phone** is noticed without a heartbeat: 5 s after a network change, or 8 s after something unanswered.
+- **Sound devices are released by the thread that uses them.** Released by another in the middle of a write, they crash.
 - **AirDrop** takes the Mac off Wi-Fi for up to 70 ms twice a second. That is the floor for call delay.
 - **Notification icons**: macOS shows only the sending app's icon and drops any other, also through its private
   calls (tried on macOS 27). Hence `NoteCard`. A separate small app for each sender would work, but asks for

@@ -33,6 +33,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 
 /** Keeps the engine running and passes messages between it and the parts that know Android. */
@@ -67,6 +68,7 @@ public final class LinkService extends Service implements Engine.Listener, Video
     private Beside beside;
     private DisplayManager.DisplayListener turns;
     private Finder finder;
+    Nearby nearby;
     private Engine engine;
     private boolean stopping;
     private String pendingCode;
@@ -107,6 +109,7 @@ public final class LinkService extends Service implements Engine.Listener, Video
         widgets = new Widgets(this);
         beside = new Beside(this);
         finder = new Finder(this);
+        nearby = new Nearby(this);
         running = this;
         turns = new DisplayManager.DisplayListener() {
             @Override public void onDisplayChanged(int id) {
@@ -124,6 +127,10 @@ public final class LinkService extends Service implements Engine.Listener, Video
                     @Override public void onAvailable(Network n) {
                         local(new Wire.NetworkChanged());
                         main.post(finder::restart);
+                    }
+
+                    @Override public void onLost(Network n) {
+                        local(new Wire.NetworkChanged());
                     }
                 }, work);
         // Starting this phone's own hotspot changes nothing for the callback above.
@@ -160,6 +167,7 @@ public final class LinkService extends Service implements Engine.Listener, Video
         widgets.hideAll();
         beside.hide();
         finder.stop();
+        nearby.stop();
         engine.stop();
         work.getLooper().quitSafely();
         super.onDestroy();
@@ -342,6 +350,7 @@ public final class LinkService extends Service implements Engine.Listener, Video
                 // Just started, and this Mac may have another address by now.
                 finder.restart();
             }
+            nearby.update();
             show(0);
         } else if (r instanceof Wire.PairingCheck) {
             check = ((Wire.PairingCheck) r).check;
@@ -365,6 +374,7 @@ public final class LinkService extends Service implements Engine.Listener, Video
     private void greet() {
         status.send();
         extra.tell();
+        nearby.tell();
         sent = null;
         sendScreen();
         main.post(pages::forget);
@@ -397,6 +407,10 @@ public final class LinkService extends Service implements Engine.Listener, Video
         else if (r instanceof Wire.DisplayWanted) display(((Wire.DisplayWanted) r).on);
         else if (r instanceof Wire.CaptureWanted) main.post(() -> CaptureActivity.open(this, (Wire.CaptureWanted) r));
         else if (r instanceof Wire.WidgetsWanted) widgets.list();
+        else if (r instanceof Wire.Nearby) {
+            Wire.Device d = devices.get(device);
+            if (d != null) nearby.take(d.id, (Wire.Nearby) r);
+        }
         else if (r instanceof Wire.Unpaired) main.post(() -> {
             Wire.Device d = devices.get(device);
             problem = (d == null ? "Your Mac" : d.name) + " removed this phone. Pair again to use them together.";
@@ -412,11 +426,21 @@ public final class LinkService extends Service implements Engine.Listener, Video
         else if (r instanceof Wire.KeyframeWanted) keyPicture(((Wire.KeyframeWanted) r).stream, false);
     }
 
+    /** The engine's number for a paired Mac. */
+    int number(String id) {
+        synchronized (devices) {
+            for (Map.Entry<Integer, Wire.Device> d : devices.entrySet()) if (d.getValue().id.equals(id)) return d.getKey();
+        }
+        return 0;
+    }
+
     void forget(int number) {
         local(number, new Wire.Forget());
+        Wire.Device was;
         synchronized (devices) {
-            devices.remove(number);
+            was = devices.remove(number);
         }
+        if (was != null) nearby.forget(was.id);
         show(0);
         if (changed != null) changed.run();
     }

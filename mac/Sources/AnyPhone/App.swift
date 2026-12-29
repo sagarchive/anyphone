@@ -77,6 +77,12 @@ private struct PhoneMenu: View {
             Button("Lock Phone") { model.send(WireSettings(lock: true)) }
         }
         .disabled(!model.isConnected)
+        Divider()
+        if model.nearby.state == .off {
+            Button("Connect Without Wi-Fi") { model.nearby.start() }.disabled(model.isConnected || model.phone.map(model.nearby.canReach) != true)
+        } else {
+            Button("Back to Wi-Fi") { model.nearby.stop() }
+        }
     }
 }
 
@@ -118,6 +124,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         #else
         Notifier.shared.start()
         Model.shared.start()
+        Task { await Nearby.leave() }
         Capture.shared.start()
         // With nothing paired yet there is only one thing to do; show it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -125,6 +132,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
         }
         #endif
     }
+
+    func applicationWillTerminate(_ n: Notification) { Model.shared.nearby.quit() }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
         // A phone waiting for an answer comes first.

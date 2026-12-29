@@ -34,6 +34,18 @@ These need USB debugging and a cable for about two minutes. Everything else work
 After the phone restarts, connect the cable again to bring them back. Talking through the Mac needs Android 13
 or later, and some phones do not allow it.
 
+## Optional: connect without Wi-Fi
+
+For a train, a hotel or a park: the Mac finds the phone over Bluetooth, and the phone opens a small network just
+for the two. It needs Android 13 or later, and the Mac has no internet meanwhile.
+
+1. In the phone app turn on **Connect without Wi-Fi** while both are connected as usual.
+2. Later, with the phone close by, choose **Connect Without Wi-Fi** in the Mac app. Allow Bluetooth when macOS asks.
+   It took 12 to 23 seconds when we tried it.
+3. **Phone, Back to Wi-Fi** in the menu bar ends it. It also ends by itself when the phone is gone.
+
+Turn the phone's own hotspot off first; it cannot do both.
+
 ## Check a download
 
 In Terminal, in the folder with the files: `shasum -a 256 -c SHA256SUMS`

@@ -148,7 +148,10 @@ public final class MainActivity extends Activity {
         LinkService.changed = this::draw;
         draw();
         LinkService l = LinkService.get();
-        if (l != null) l.work.post(l.texts::look);
+        if (l != null) {
+            l.work.post(l.texts::look);
+            l.nearby.tell();
+        }
         // Back from Android's settings.
         if (isGuiding && sheet == null) page.postDelayed(this::guide, 300);
     }
@@ -417,7 +420,7 @@ public final class MainActivity extends Activity {
     }
 
     private static final Object[][] GROUPS = {
-            {"Connection", "Stay connected", "Also while the phone sleeps", "Alerts"},
+            {"Connection", "Stay connected", "Alerts", "Connect without Wi-Fi"},
             {"Messages and calls", "Notifications", "Texts", "Calls", "Silence from the Mac"},
             {"Screen and files", "Mouse and keyboard", "Files and photos", "Camera and mic", "Web pages", "App windows and call sound"}};
 
@@ -525,7 +528,7 @@ public final class MainActivity extends Activity {
         isGuiding = false;
     }
 
-    private static final String NOTES = "Notifications", CONTROL = "Mouse and keyboard";
+    private static final String NOTES = "Notifications", CONTROL = "Mouse and keyboard", NEARBY = "Connect without Wi-Fi";
 
     private List<Feature> features() {
         List<Feature> all = new ArrayList<>();
@@ -567,6 +570,9 @@ public final class MainActivity extends Activity {
                     LinkService.get().extra.allow(false);
                     page.postDelayed(this::draw, 500);
                 }));
+        if (Nearby.isPossible(this)) {
+            all.add(permissions(NEARBY, "For places where the two share none", "Your Mac finds this phone over Bluetooth, and the phone opens a small network just for the two. The Mac has no internet meanwhile.", Nearby.NEEDS));
+        }
         all.add(new Feature("Web pages", "Go on reading on the other device", "Go on reading on the other device. Private tabs stay private.",
                 () -> LinkService.get() != null && LinkService.get().pages.isAllowed() && TouchService.get() != null, () -> allowPages(true), () -> allowPages(false)));
         all.add(new Feature("Silence from the Mac", "Your Mac may mute this phone", "Your Mac may then switch this phone to ring, vibrate or silent, and turn Do Not Disturb on and off. Allowing it changes nothing by itself.",
@@ -622,7 +628,10 @@ public final class MainActivity extends Activity {
             }
         }
         LinkService l = LinkService.get();
-        if (l != null) l.work.post(l.texts::sendRecent);
+        if (l != null) {
+            l.work.post(l.texts::sendRecent);
+            l.nearby.tell();
+        }
         draw();
         if (isGuiding && sheet == null) guide();
     }

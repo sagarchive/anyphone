@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyphone_core::clip::{Clip, ClipSync, Format};
 use anyphone_core::codec::Bytes;
-use anyphone_core::dial::{knock_now, listen, spawn_knocker, Dialer, Gate};
+use anyphone_core::dial::{knock_at, knock_now, listen, put_first, spawn_knocker, Dialer, Gate};
 use anyphone_core::events::Event;
 use anyphone_core::files::{FileEvent, Files, KINDS};
 use anyphone_core::local::{self, LinkState, Local, EVERYONE, LIVE_KIND};
@@ -300,6 +300,8 @@ impl Engine {
                 lock(&self.devices).values().for_each(|d| {
                     d.peer.nudge();
                     knock_now(&d.peer);
+                    let p = d.peer.clone();
+                    std::thread::spawn(move || p.drop_if_silent(Duration::from_secs(5)));
                 });
             }
             Local::Forget(_) => self.forget(device)?,
@@ -416,13 +418,18 @@ impl Engine {
         let parsed: Vec<SocketAddr> = addrs.iter().filter_map(|a| a.parse().ok()).collect();
         let mut devices = lock(&self.devices);
         let Some(d) = devices.values_mut().find(|d| d.number == number) else { return Ok(()) };
-        if parsed.is_empty() || parsed == d.known.addrs {
+        if d.dialer.is_none() {
+            parsed.iter().for_each(|a| knock_at(&d.peer, a.ip()));
             return Ok(());
         }
-        d.known.addrs = parsed.clone();
+        if parsed.is_empty() || d.known.addrs.starts_with(&parsed) {
+            return Ok(());
+        }
+        let all = parsed.iter().rev().fold(d.known.addrs.clone(), |all, a| put_first(&all, *a));
+        d.known.addrs = all.clone();
         self.store.trust(d.known.clone())?;
         if let Some(dialer) = &d.dialer {
-            dialer.set_addrs(parsed);
+            dialer.set_addrs(all);
         }
         Ok(())
     }

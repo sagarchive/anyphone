@@ -66,12 +66,30 @@ public class EngineTest {
         Files.write(t.resolve("app.apk"), new byte[100_000]);
         String[] macCommand = {a[0], "serve", "--home", t + "/mac", "--downloads", t + "/in", "--name", "Mac", "--listen", "47901", "--apk", t + "/app.apk"};
         String[] phoneCommand = {a[0], "serve", "--home", t + "/phone", "--downloads", t + "/phone-in", "--name", "Galaxy"};
+        Wire.StartPairing start = new Wire.StartPairing();
+        start.addrs.add("127.0.0.1");
+        // Another program holds the port of the pairing page during the whole test, and first the usual port too.
+        java.net.ServerSocket next = new java.net.ServerSocket(47902);
+        try (java.net.ServerSocket usual = new java.net.ServerSocket(47901)) {
+            String[] there = macCommand.clone(), here = phoneCommand.clone();
+            there[3] = t + "/mac2";
+            here[3] = t + "/phone2";
+            Device moved = new Device(there), caller = new Device(here);
+            check(moved.await(Wire.Ready.class).port != 47901, "the engine starts although both of its ports are taken");
+            moved.engine.send(0, start);
+            String offer = moved.await(Wire.PairingOffer.class).page;
+            Wire.Join find = new Wire.Join();
+            find.code = offer.substring(offer.indexOf('#') + 1);
+            caller.engine.send(0, find);
+            check(moved.await(Wire.PairingRequest.class).name.equals("Galaxy"), "its code leads to the port it moved to");
+            moved.engine.stop();
+            caller.engine.stop();
+        }
+
         Device mac = new Device(macCommand), phone = new Device(phoneCommand);
         check(mac.await(Wire.Ready.class).port == 47901, "both engines start");
         phone.await(Wire.Ready.class);
 
-        Wire.StartPairing start = new Wire.StartPairing();
-        start.addrs.add("127.0.0.1");
         mac.engine.send(0, start);
         String page = mac.await(Wire.PairingOffer.class).page;
         String root = page.substring(0, page.indexOf('#'));

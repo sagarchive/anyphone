@@ -67,8 +67,18 @@ public final class NotifyService extends NotificationListenerService {
         synchronized (sent) {
             sent.clear();
         }
-        StatusBarNotification[] all = getActiveNotifications();
-        if (all != null) for (StatusBarNotification n : all) onNotificationPosted(n);
+        for (StatusBarNotification n : active(null)) onNotificationPosted(n);
+    }
+
+    /** All, or those with these keys. Android can take the access away at any moment, and refuses before it says so. */
+    private StatusBarNotification[] active(String[] keys) {
+        try {
+            StatusBarNotification[] all = getActiveNotifications(keys);
+            if (all != null) return all;
+        } catch (SecurityException e) {
+            Log.w(LinkService.TAG, "notifications", e);
+        }
+        return new StatusBarNotification[0];
     }
 
     @Override public void onNotificationPosted(StatusBarNotification s) {
@@ -158,8 +168,8 @@ public final class NotifyService extends NotificationListenerService {
     }
 
     private StatusBarNotification find(String key) {
-        StatusBarNotification[] all = getActiveNotifications(new String[] {key});
-        return all == null || all.length == 0 ? null : all[0];
+        StatusBarNotification[] all = active(new String[] {key});
+        return all.length == 0 ? null : all[0];
     }
 
     static void dismiss(Wire.Removed r) {

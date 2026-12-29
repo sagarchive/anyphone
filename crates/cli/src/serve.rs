@@ -71,6 +71,8 @@ pub struct Engine {
     last_clip: Mutex<Option<(Instant, Arc<[u8]>)>>,
     delete_after: Mutex<Vec<PathBuf>>,
     myself: OnceLock<Weak<Engine>>,
+    /// The ports really in use: for devices, and for the pairing page.
+    ports: OnceLock<(u16, u16)>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -116,6 +118,7 @@ pub fn run(config: Config) -> io::Result<()> {
         last_clip: Mutex::default(),
         delete_after: Mutex::default(),
         myself: OnceLock::new(),
+        ports: OnceLock::new(),
     });
     let _set_once = engine.myself.set(Arc::downgrade(&engine));
     let port = engine.open_door()?;
@@ -145,10 +148,12 @@ impl Engine {
     fn open_door(self: &Arc<Self>) -> io::Result<u16> {
         let Some(wanted) = self.config.port else { return Ok(0) };
         let any = Ipv4Addr::UNSPECIFIED;
-        // Another copy, or another program, may hold the usual port.
-        let listener = TcpListener::bind((any, wanted)).or_else(|_| TcpListener::bind((any, 0)))?;
+        // Another copy, or another program, may hold the usual port or the one after it.
+        let bind = |p| TcpListener::bind((any, p)).or_else(|_| TcpListener::bind((any, 0)));
+        let listener = bind(wanted)?;
         let port = listener.local_addr()?.port();
-        let pages = TcpListener::bind((any, port + 1))?;
+        let pages = bind(port.checked_add(1).unwrap_or(0))?;
+        let _set_once = self.ports.set((port, pages.local_addr()?.port()));
         let me = self.clone();
         let open = Box::new(move || me.pairing_secret().is_some());
         let (name, apk) = (self.config.name.clone(), self.config.apk.clone());
@@ -316,11 +321,12 @@ impl Engine {
     }
 
     fn start_pairing(&self, addrs: &[String]) -> io::Result<()> {
-        let port = self.config.port.ok_or_else(|| io::Error::other("start pairing on the Mac"))?;
+        let &(port, page) =
+            self.ports.get().ok_or_else(|| io::Error::other("start pairing on the Mac"))?;
         let addrs: Vec<SocketAddr> =
             addrs.iter().filter_map(|a| Some(SocketAddr::new(a.parse().ok()?, port))).collect();
         let first = addrs.first().ok_or_else(|| io::Error::other("no network connection"))?;
-        let host = SocketAddr::new(first.ip(), port + 1);
+        let host = SocketAddr::new(first.ip(), page);
         let mut secret = [0u8; 32];
         getrandom::fill(&mut secret).map_err(io::Error::other)?;
         let code = Ticket { key: self.me.public, secret, addrs }.encode();

@@ -46,7 +46,7 @@ No account, and no server in between.
 | **Connect without Wi-Fi** | The Mac finds the phone over Bluetooth and joins a small network of its own. No internet on the Mac meanwhile. Android 13 or later | 🟡 |
 | **Ringer and Do Not Disturb** | Switched from the Mac | 🟡 |
 | **Talk through the Mac** | The Mac's microphone and speakers during a call. Android 13 or later, not every phone | 🟠 |
-| **App windows** | Each phone app in a Mac window of its own | 🟠 |
+| **App windows** | Each phone app in a Mac window of its own. Android 14 or later | 🟠 |
 | **Screen without a question** | Also while the phone is locked | 🟠 |
 
 <p align="center">

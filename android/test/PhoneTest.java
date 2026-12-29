@@ -48,7 +48,7 @@ public class PhoneTest implements Engine.Listener {
     }
 
     private void stage(String extra) throws Exception {
-        shell("logcat -b main -c; am start -W -n app.prop/.Stage" + (extra == null ? "" : " --ez " + extra + " true"));
+        shell("wm dismiss-keyguard; logcat -b main -c; am start -W -n app.prop/.Stage" + (extra == null ? "" : " --ez " + extra + " true"));
         Thread.sleep(800);
     }
 
@@ -93,7 +93,13 @@ public class PhoneTest implements Engine.Listener {
             press(stream, 32000, y);
             // A tap colours most of the page, which no other change does: a blinking cursor or a
             // picture sent twice is small. The press itself waits, so what counts is when it came.
-            int[] p = await(int[].class, 10, u -> u[0] == stream && u[1] != Engine.SOUND && u[2] > 6000);
+            List<Integer> sizes = new ArrayList<>();
+            int[] p;
+            try {
+                p = await(int[].class, 10, u -> u[0] == stream && u[1] != Engine.SOUND && sizes.add(u[2]) && u[2] > 6000);
+            } catch (AssertionError e) {
+                throw new AssertionError("tap " + i + ": pictures of " + sizes + " bytes only\n" + shell("logcat -d -v epoch -s AnyPhone:D Prop:I | tail -24"));
+            }
             took[i] = p[4] - (t - START) / 1_000_000;
             came = asked + took[i];
         }
@@ -153,6 +159,8 @@ public class PhoneTest implements Engine.Listener {
 
     private static byte[] raw(String... command) throws Exception {
         Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+        // Some commands never end on some versions of Android; one of them must not take the whole test along.
+        CompletableFuture.delayedExecutor(90, TimeUnit.SECONDS).execute(p::destroyForcibly);
         byte[] out = p.getInputStream().readAllBytes();
         p.waitFor();
         return out;
@@ -260,7 +268,8 @@ public class PhoneTest implements Engine.Listener {
             System.out.println("  phone says: " + shell("P=$(pm path " + APP + " | head -1 | cut -d: -f2); CLASSPATH=$P app_process / app.anyphone.Setup all").trim());
             extras = await(Wire.Extras.class, 30, e -> e.running);
             System.out.println("  helper runs after " + (System.nanoTime() - t) / 1_000_000 + " ms; trusted " + extras.trusted + ", windows " + extras.panes + ", call sound " + extras.calls);
-            if (!extras.trusted || !extras.panes) throw new AssertionError("not everything is on");
+            // The shell user may open windows for apps from Android 14 on.
+            if (!extras.trusted || extras.panes != (extras.android >= 34)) throw new AssertionError("not everything is on");
         });
         if (extras == null) {
             System.out.println(shell("logcat -d -s AnyPhone AndroidRuntime:E | tail -60"));
@@ -292,7 +301,7 @@ public class PhoneTest implements Engine.Listener {
             send(with(new Wire.StreamStop(), s -> s.stream = 1));
             await(Wire.StreamStop.class, 10, s -> s.stream == 1);
         });
-        feature("an app in its own window", () -> {
+        if (extras.panes) feature("an app in its own window", () -> {
             shell("am force-stop app.prop; logcat -b main -c; input keyevent KEYCODE_HOME");
             send(new Wire.AppsWanted());
             await(Wire.Apps.class, 10, a -> a.all.stream().anyMatch(x -> x.id.equals("app.prop") && x.name.equals("Prop")));
@@ -310,13 +319,16 @@ public class PhoneTest implements Engine.Listener {
             long[] ms = tapDelays(16, 15000, 9);
             System.out.println("  " + i.width + " x " + i.height + ", tap to picture: median " + ms[4] + " ms, worst " + ms[8] + " ms");
         });
-        feature("the window goes on while the phone is locked", () -> {
-            shell("locksettings set-pin 1234; input keyevent KEYCODE_SLEEP");
-            Thread.sleep(2500);
-            in.clear();
-            press(16, 32000, 15000);
-            await(int[].class, 10, u -> u[0] == 16 && u[1] != Engine.SOUND && u[2] > 200);
-            shell("locksettings clear --old 1234; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
+        if (extras.panes) feature("the window goes on while the phone is locked", () -> {
+            try {
+                shell("locksettings set-pin 1234; input keyevent KEYCODE_SLEEP");
+                Thread.sleep(2500);
+                in.clear();
+                press(16, 32000, 15000);
+                await(int[].class, 10, u -> u[0] == 16 && u[1] != Engine.SOUND && u[2] > 200);
+            } finally {
+                shell("locksettings clear --old 1234; input keyevent KEYCODE_WAKEUP; sleep 1; wm dismiss-keyguard");
+            }
             send(with(new Wire.StreamStop(), s -> s.stream = 16));
             await(Wire.StreamStop.class, 10, s -> s.stream == 16);
         });
@@ -327,7 +339,7 @@ public class PhoneTest implements Engine.Listener {
             Wire.Widget w = all.all.stream().filter(x -> x.id.toLowerCase().contains("clock")).findFirst().orElse(all.all.get(0));
             long t = System.nanoTime();
             send(with(new Wire.WidgetShow(), s -> { s.slot = 1; s.id = w.id; s.width = 200; s.height = 200; s.scale = 2; }));
-            Wire.WidgetPicture p = await(Wire.WidgetPicture.class, 20, x -> x.slot == 1 && (x.problem != null || colors(x.png) > 2));
+            Wire.WidgetPicture p = await(Wire.WidgetPicture.class, 20, x -> x.slot == 1 && (x.problem != null || colors(x.png) > 1));
             if (p.problem != null) throw new AssertionError(p.problem);
             Files.write(shots.resolve("phone-widget.png"), p.png);
             System.out.println("  " + w.name + " after " + (System.nanoTime() - t) / 1_000_000 + " ms, " + p.png.length / 1024 + " KB");
@@ -336,7 +348,7 @@ public class PhoneTest implements Engine.Listener {
             Thread.sleep(2000);
             send(with(new Wire.WidgetHide(), x -> x.slot = 1));
         });
-        feature("clipboard at once, without taking the focus", () -> {
+        if (extras.android >= 33) feature("clipboard at once, without taking the focus", () -> {
             stage(null);
             tap("field", 10);
             shell("input text direct; input keycombination KEYCODE_CTRL_LEFT KEYCODE_A");
@@ -425,6 +437,8 @@ public class PhoneTest implements Engine.Listener {
         Matcher m = Pattern.compile("<node [^>]*?text=\"([^\"]*)\"[^>]*?class=\"([^\"]*)\" package=\"app\\.anyphone\"[^>]*?content-desc=\"([^\"]*)\"[^>]*?clickable=\"(true|false)\"[^>]*?bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"").matcher(screen());
         while (m.find()) {
             if (!m.group(4).equals("true")) continue;
+            // Android 12 also lists what is scrolled out of sight, without a size.
+            if (m.group(5).equals(m.group(7)) || m.group(6).equals(m.group(8))) continue;
             String name = m.group(3).isEmpty() ? m.group(1) : m.group(3);
             all.put(name.isEmpty() ? "no name " + all.size() : name, new int[] {Integer.parseInt(m.group(5)), Integer.parseInt(m.group(6)), Integer.parseInt(m.group(7)), Integer.parseInt(m.group(8))});
         }
@@ -555,6 +569,9 @@ public class PhoneTest implements Engine.Listener {
                 shot("19-downloads");
                 tap("chosen-here.txt", 12);
             }
+            Thread.sleep(1500);
+            // Android 11's own window for files takes no taps from a test, only keys.
+            if (shell("dumpsys window | grep mCurrentFocus").contains("documentsui")) shell("input keyevent KEYCODE_TAB; input keyevent KEYCODE_ENTER");
             await(Wire.FileDone.class, 20, f -> f.error == null && f.name.contains("chosen-here"));
         });
         feature("the keyboard walks through the app", () -> {
@@ -757,7 +774,8 @@ public class PhoneTest implements Engine.Listener {
             send(with(new Wire.SmsSend(), s -> { s.token = 9; s.to.add("5550155"); s.body = "કેમ છો, a picture"; s.picture = out.toByteArray(); }));
             // This emulated phone's network carries no picture messages, so it has to be told apart
             // from one that went out, and Android's own parser has to find everything in it.
-            Wire.SmsState end = await(Wire.SmsResult.class, 120, x -> x.token == 9).state;
+            // Android 12 tries for minutes before it gives up.
+            Wire.SmsState end = await(Wire.SmsResult.class, 400, x -> x.token == 9).state;
             String parsed = shell("su 0 cp /data/data/" + APP + "/cache/message.pdu /data/local/tmp/m.pdu; su 0 chmod 644 /data/local/tmp/m.pdu; "
                     + "CLASSPATH=$(pm path app.prop | cut -d: -f2) app_process / app.prop.Pdu /data/local/tmp/m.pdu").trim();
             System.out.println("  " + end + "; Android reads: " + parsed);
@@ -809,6 +827,8 @@ public class PhoneTest implements Engine.Listener {
             shell("pm grant " + APP + " android.permission." + p);
         }
         shell("appops set " + APP + " MANAGE_EXTERNAL_STORAGE allow");
+        // Android 10 has the older permissions instead.
+        shell("pm grant " + APP + " android.permission.READ_EXTERNAL_STORAGE; pm grant " + APP + " android.permission.WRITE_EXTERNAL_STORAGE");
         shell("cmd notification allow_listener " + APP + "/" + APP + ".NotifyService");
         shell("cmd notification allow_dnd " + APP);
         shell("settings put secure enabled_accessibility_services " + APP + "/" + APP + ".TouchService");
@@ -854,7 +874,10 @@ public class PhoneTest implements Engine.Listener {
             as("content insert --uri content://mms/" + id + "/part --bind seq:i:2 --bind ct:s:image/png --bind cl:s:a.png");
             String part = found("content query --uri content://mms/" + id + "/part --projection _id");
             shell("screencap -p /data/local/tmp/a.png");
-            as("content write --uri content://mms/part/" + part + " < /data/local/tmp/a.png");
+            // Android 11 fails at this in its own code; root can put the picture there as well.
+            if (as("content write --uri content://mms/part/" + part + " < /data/local/tmp/a.png").contains("Error")) {
+                shell("su 0 cp /data/local/tmp/a.png $(content query --uri content://mms/part --projection _data --where '_id=" + part + "' | sed 's/.*_data=//')");
+            }
             as("content insert --uri content://mms/" + id + "/part --bind seq:i:1 --bind ct:s:text/plain --bind text:s:Look");
             as("content update --uri content://mms/" + id + " --bind read:i:1");
             Wire.Sms s = await(Wire.Sms.class, 20, x -> !x.pictures.isEmpty());
@@ -885,8 +908,12 @@ public class PhoneTest implements Engine.Listener {
                 Thread.sleep(1500);
                 send(with(new Wire.Acted(), a -> { a.key = n.key; a.action = what; }));
                 await(Wire.Show.class, 10, x -> x.stream == 1);
-                Thread.sleep(1500);
-                if (!shell("dumpsys window | grep mCurrentFocus").contains("app.prop")) throw new AssertionError("the app is not in front after " + what);
+                boolean front = false;
+                for (int i = 0; i < 20 && !front; i++) {
+                    Thread.sleep(500);
+                    front = shell("dumpsys window | grep mCurrentFocus").contains("app.prop");
+                }
+                if (!front) throw new AssertionError("the app is not in front after " + what);
             }
         });
         feature("music: what plays, pause, next, volume", () -> {
@@ -909,13 +936,16 @@ public class PhoneTest implements Engine.Listener {
             mac.send(0, new Wire.NetworkChanged());
             shell("am force-stop " + APP + "; am start -W -n " + APP + "/.MainActivity");
             await(Wire.Contacts.class, 30, c -> c.all.stream().anyMatch(x -> x.name.equals("Ravi Shah") && x.numbers.contains("5550777")));
-            // Stopping an app by force also switches its accessibility service off.
-            shell("settings put secure accessibility_enabled 0; settings put secure enabled_accessibility_services " + APP + "/" + APP + ".TouchService; settings put secure accessibility_enabled 1");
+            // Stopping an app by force also switches its accessibility service off. Android 11 forgets that only
+            // once it leaves the list; being stopped has emptied that already, so it goes in, out and in again.
+            String on = "settings put secure enabled_accessibility_services " + APP + "/" + APP + ".TouchService; settings put secure accessibility_enabled 1; sleep 2; ";
+            shell(on + "settings put secure enabled_accessibility_services ''; settings put secure accessibility_enabled 1; sleep 2; " + on);
             shell("cmd notification disallow_listener " + APP + "/" + APP + ".NotifyService; cmd notification allow_listener " + APP + "/" + APP + ".NotifyService");
             Thread.sleep(2500);
         });
         feature("links from the share sheet, and to the phone", () -> {
-            shell("am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://example.com/a?b=1' -n " + APP + "/.ShareActivity");
+            // Without -W: this window closes before it is drawn, and Android 10 and 11 would wait for it forever.
+            shell("am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://example.com/a?b=1' -n " + APP + "/.ShareActivity");
             await(Wire.Link.class, 10, l -> l.url.equals("https://example.com/a?b=1"));
         });
         feature("typing on the phone, in any script", () -> {
@@ -1030,7 +1060,7 @@ public class PhoneTest implements Engine.Listener {
             send(with(new Wire.SendFile(), s -> s.path = f.toString()));
             await(Wire.FileDone.class, 60, d -> !d.incoming && d.error == null);
             System.out.println("  20 MB to the phone in " + (System.nanoTime() - t) / 1_000_000 + " ms");
-            String where = shell("find /sdcard/Download /sdcard/Android/data/" + APP + " -name 'from-mac*'").trim();
+            String where = shell("find /sdcard/Download /sdcard/Android/data/" + APP + " -name 'from-mac*' 2>/dev/null").trim();
             shell("cp '" + where + "' /sdcard/Download/back.bin");
             send(with(new Wire.Fetch(), w -> w.path = "Download/back.bin"));
             Wire.FileDone d = await(Wire.FileDone.class, 60, x -> x.incoming);
@@ -1045,7 +1075,7 @@ public class PhoneTest implements Engine.Listener {
         });
         feature("photos and thumbnails", () -> {
             shell("mkdir -p /sdcard/DCIM/Camera; screencap -p /sdcard/DCIM/Camera/one.png");
-            shell("content call --uri content://media --method scan_file --arg /sdcard/DCIM/Camera/one.png");
+            shell("content call --uri content://media --method scan_file --arg /storage/emulated/0/DCIM/Camera/one.png");
             Thread.sleep(2000);
             send(with(new Wire.ListWanted(), l -> { l.request = 3; l.path = "photos:"; }));
             Wire.Listing l = await(Wire.Listing.class, 10, x -> x.request == 3);

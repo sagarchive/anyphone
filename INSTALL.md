@@ -32,7 +32,7 @@ These need USB debugging and a cable for about two minutes. Everything else work
 3. Connect the cable, choose **Set Up More** in the Mac app's settings, and allow this Mac on the phone.
 
 After the phone restarts, connect the cable again to bring them back. Talking through the Mac needs Android 13
-or later, and some phones do not allow it.
+or later, and some phones do not allow it. App windows need Android 14 or later.
 
 ## Optional: connect without Wi-Fi
 

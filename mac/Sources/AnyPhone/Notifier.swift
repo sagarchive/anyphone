@@ -104,6 +104,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center?.removeDeliveredNotifications(withIdentifiers: [key])
     }
 
+    /// Also missed calls and files: whatever came from this phone.
+    func removeAll(_ keys: [String]) {
+        keys.forEach(NoteCard.shared.gone)
+        center?.removeAllDeliveredNotifications()
+    }
+
     func received(_ d: WireFileDone) {
         let c = UNMutableNotificationContent()
         c.title = d.name

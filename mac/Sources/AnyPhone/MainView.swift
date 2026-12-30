@@ -11,10 +11,13 @@ struct MainView: View {
     var body: some View {
         GeometryReader { g in
             HStack(spacing: 0) {
-                Sidebar(place: place)
-                Rectangle().fill(Ink.line).frame(width: 1).accessibilityHidden(true)
+                // Every page is about the phone in use. Without one there is only one thing to do.
+                if model.inUse != nil {
+                    Sidebar(place: place)
+                    Rectangle().fill(Ink.line).frame(width: 1).accessibilityHidden(true)
+                }
                 Group {
-                    if model.phones.isEmpty { NoPhone() } else { page }
+                    if model.inUse == nil { NoPhone() } else { page }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\.pageEdge, g.size.width < 720 ? Space.edge : Space.page)
@@ -99,7 +102,7 @@ private struct Sidebar: View {
                 Image(systemName: "smartphone").font(.symbol(16)).frame(width: 24)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(p.name).font(.name).lineLimit(1)
-                    Text(s.map { "\($0.battery)%\($0.charging ? ", charging" : "")" } ?? (p.link == .connected ? "Connected" : "Not reachable")).font(.label).foregroundStyle(Ink.soft).lineLimit(1)
+                    Text(s.map { "\($0.battery)%\($0.charging ? ", charging" : "")" } ?? (p.link == .connected ? "Connected" : model.away(p))).font(.label).foregroundStyle(Ink.soft).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -108,12 +111,33 @@ private struct Sidebar: View {
         }
         .buttonStyle(ModuleStyle())
         .help(p.name)
-        .accessibilityLabel("\(p.name), \(s.map { "battery \($0.battery) percent" } ?? "not reachable")")
+        .accessibilityLabel("\(p.name), \(s.map { "battery \($0.battery) percent" } ?? model.away(p).lowercased())")
     }
 }
 
+/// The first thing to see while no phone is connected.
 private struct NoPhone: View {
+    private let model = Model.shared
+
     var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                SettingsLink { Image(systemName: "gearshape").font(.symbol()).frame(width: 32, height: 32) }
+                    .buttonStyle(Press(look: .bare)).help("Settings").accessibilityLabel("Settings")
+            }
+            .padding(.horizontal, Space.edge)
+            .frame(height: 55)
+            if let n = Notice.current { n.frame(maxWidth: 480).padding(.horizontal, Space.edge) }
+            if model.phones.isEmpty { first } else {
+                Blank("No phone connected", "smartphone", "A phone connects by itself on the same Wi-Fi, unless you disconnected it.") {
+                    PhoneList().frame(maxWidth: 400)
+                }
+            }
+        }
+    }
+
+    private var first: some View {
         Blank("No phone yet", "smartphone", "Your phone's screen, messages, calls and files appear here once it is added. It takes about a minute.") {
             Button("Add Phone") { Windows.showPairing() }.buttonStyle(.solid).keyboardShortcut(.defaultAction)
         }
@@ -140,6 +164,7 @@ struct PhonePage: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader("Phone") {
+                SymbolButton("Add Phone", "plus") { Windows.showPairing() }
                 SettingsLink { Image(systemName: "gearshape").font(.symbol()).frame(width: 32, height: 32) }
                     .buttonStyle(Press(look: .bare)).help("Settings").accessibilityLabel("Settings").flush()
             }
@@ -171,10 +196,7 @@ struct PhonePage: View {
     private var below: some View {
         VStack(spacing: Space.page) {
             controls(Self.low, Self.tile)
-            VStack(spacing: Space.gap) {
-                Heading("Latest")
-                Feed().measured("feed")
-            }
+            Feed().measured("feed")
         }
     }
 
@@ -650,7 +672,9 @@ struct Keypad: View {
     }
 
     @ViewBuilder private var note: some View {
-        if model.extras?.trusted == false && model.isConnected {
+        if model.usesHeadset {
+            Text("You talk through this Mac.").font(.label).foregroundStyle(Ink.soft).frame(minHeight: 32)
+        } else if model.extras?.trusted == false && model.isConnected {
             Button { Windows.showSetup() } label: { Text("You talk on the phone. Set up to talk here").font(.label).lineLimit(2).frame(maxWidth: .infinity, minHeight: 32) }
                 .buttonStyle(Press(look: .bare, radius: 8))
         } else {
@@ -696,7 +720,7 @@ private struct NotificationsPage: View {
         VStack(spacing: 0) {
             PageHeader("Notifications", count: model.notifications.count) {
                 if !model.notifications.isEmpty {
-                    Button("Dismiss All") { model.notifications.filter { !$0.ongoing }.forEach(model.dismiss) }.buttonStyle(.quiet).disabled(!model.notifications.contains { !$0.ongoing })
+                    Button("Clear All") { model.clearLatest() }.buttonStyle(.quiet).disabled(!model.notifications.contains { !$0.ongoing })
                 }
             }
             if model.notifications.isEmpty {

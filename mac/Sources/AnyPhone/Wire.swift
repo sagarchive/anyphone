@@ -13,7 +13,7 @@ enum WirePointerPhase: UInt8, WireField, CaseIterable, Sendable { case down, mov
 enum WireCodec: UInt8, WireField, CaseIterable, Sendable { case h264, h265, av1 }
 enum WireCaptureKind: UInt8, WireField, CaseIterable, Sendable { case photo, scan, sketch, markup }
 enum WireTouchStage: UInt8, WireField, CaseIterable, Sendable { case begin, move, lift }
-enum WireLinkState: UInt8, WireField, CaseIterable, Sendable { case away, connecting, connected }
+enum WireLinkState: UInt8, WireField, CaseIterable, Sendable { case away, connecting, connected, parted }
 
 struct WireAction: WireRecord, Equatable, Sendable {
     static let kind: UInt8 = 0
@@ -652,6 +652,22 @@ struct WireNearbyState: WireRecord, Equatable, Sendable {
     }
     init(_ i: inout WireIn) throws {
         on = try .init(&i)
+    }
+}
+
+/// Disconnected by hand here. Neither side calls the other until someone chooses Connect.
+struct WireParted: WireRecord, Equatable, Sendable {
+    static let kind: UInt8 = 68
+    var unused: Bool? = nil
+    init() {}
+    init(unused: Bool? = nil) {
+        self.unused = unused
+    }
+    func put(_ o: inout WireOut) {
+        unused.put(&o)
+    }
+    init(_ i: inout WireIn) throws {
+        unused = try .init(&i)
     }
 }
 
@@ -1545,6 +1561,30 @@ struct WireUnpaired: WireRecord, Equatable, Sendable {
     }
 }
 
+/// The Mac has a Bluetooth headset made of software, which phones give the sound of calls to. From the Mac: pair with this address. From the phone: the number it shows, or what went wrong.
+struct WireHeadset: WireRecord, Equatable, Sendable {
+    static let kind: UInt8 = 107
+    var address: String = ""
+    var number: UInt32? = nil
+    var problem: String? = nil
+    init() {}
+    init(address: String = "", number: UInt32? = nil, problem: String? = nil) {
+        self.address = address
+        self.number = number
+        self.problem = problem
+    }
+    func put(_ o: inout WireOut) {
+        address.put(&o)
+        number.put(&o)
+        problem.put(&o)
+    }
+    init(_ i: inout WireIn) throws {
+        address = try .init(&i)
+        number = try .init(&i)
+        problem = try .init(&i)
+    }
+}
+
 /// Addresses the other device can reach this one at, best first.
 struct WireStartPairing: WireRecord, Equatable, Sendable {
     static let kind: UInt8 = 200
@@ -1591,18 +1631,23 @@ struct WireConfirmPairing: WireRecord, Equatable, Sendable {
     }
 }
 
+/// What the QR code holds, or the eight digits below it; then `near` says where Macs show such a code.
 struct WireJoin: WireRecord, Equatable, Sendable {
     static let kind: UInt8 = 203
     var code: String = ""
+    var near: [String] = []
     init() {}
-    init(code: String = "") {
+    init(code: String = "", near: [String] = []) {
         self.code = code
+        self.near = near
     }
     func put(_ o: inout WireOut) {
         code.put(&o)
+        near.put(&o)
     }
     init(_ i: inout WireIn) throws {
         code = try .init(&i)
+        near = try .init(&i)
     }
 }
 
@@ -1711,6 +1756,22 @@ struct WireStopStream: WireRecord, Equatable, Sendable {
     }
 }
 
+/// Disconnects and stays paired, or connects again.
+struct WirePart: WireRecord, Equatable, Sendable {
+    static let kind: UInt8 = 210
+    var on: Bool = false
+    init() {}
+    init(on: Bool = false) {
+        self.on = on
+    }
+    func put(_ o: inout WireOut) {
+        on.put(&o)
+    }
+    init(_ i: inout WireIn) throws {
+        on = try .init(&i)
+    }
+}
+
 struct WireReady: WireRecord, Equatable, Sendable {
     static let kind: UInt8 = 220
     var name: String = ""
@@ -1734,22 +1795,27 @@ struct WireReady: WireRecord, Equatable, Sendable {
     }
 }
 
+/// `digits`: the same for typing.
 struct WirePairingOffer: WireRecord, Equatable, Sendable {
     static let kind: UInt8 = 221
     var code: String = ""
     var page: String = ""
+    var digits: String = ""
     init() {}
-    init(code: String = "", page: String = "") {
+    init(code: String = "", page: String = "", digits: String = "") {
         self.code = code
         self.page = page
+        self.digits = digits
     }
     func put(_ o: inout WireOut) {
         code.put(&o)
         page.put(&o)
+        digits.put(&o)
     }
     init(_ i: inout WireIn) throws {
         code = try .init(&i)
         page = try .init(&i)
+        digits = try .init(&i)
     }
 }
 
@@ -1976,6 +2042,7 @@ func decodeWire(kind: UInt8, _ body: Data) throws -> (any WireRecord)? {
     case 65: return try WirePage(&i)
     case 66: return try WireNearby(&i)
     case 67: return try WireNearbyState(&i)
+    case 68: return try WireParted(&i)
     case 72: return try WireListWanted(&i)
     case 73: return try WireListing(&i)
     case 74: return try WireFetch(&i)
@@ -2008,6 +2075,7 @@ func decodeWire(kind: UInt8, _ body: Data) throws -> (any WireRecord)? {
     case 104: return try WireWidgetTap(&i)
     case 105: return try WireWidgetHide(&i)
     case 106: return try WireUnpaired(&i)
+    case 107: return try WireHeadset(&i)
     case 200: return try WireStartPairing(&i)
     case 201: return try WireStopPairing(&i)
     case 202: return try WireConfirmPairing(&i)
@@ -2018,6 +2086,7 @@ func decodeWire(kind: UInt8, _ body: Data) throws -> (any WireRecord)? {
     case 207: return try WireForget(&i)
     case 208: return try WireAddresses(&i)
     case 209: return try WireStopStream(&i)
+    case 210: return try WirePart(&i)
     case 220: return try WireReady(&i)
     case 221: return try WirePairingOffer(&i)
     case 222: return try WirePairingRequest(&i)

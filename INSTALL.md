@@ -34,17 +34,43 @@ These need USB debugging and a cable for about two minutes. Everything else work
 After the phone restarts, connect the cable again to bring them back. Talking through the Mac needs Android 13
 or later, and some phones do not allow it. App windows need Android 14 or later.
 
+## Optional: talk through the Mac with a USB Bluetooth adapter
+
+This way needs no USB debugging and nothing after a restart. Android hands the sound of a call to a Bluetooth headset, and
+with an adapter of its own the Mac can be one. macOS keeps the Mac's built-in Bluetooth from doing that.
+
+You need a USB adapter for Bluetooth 4.0 or later. AnyPhone brings the firmware for the common Realtek RTL8761BU; other
+adapters work only if they need none.
+
+1. With the Mac already running, plug the adapter in and open AnyPhone's settings.
+2. Next to **Calls through this Mac** choose **Set Up**, then tap **Pair** on the phone.
+3. When the phone rings, answer on the Mac. **Use Phone** moves the call to your hand.
+
+Unplug the adapter before you restart the Mac. macOS can otherwise take it as the Mac's own Bluetooth, and your mouse,
+keyboard or headphones may not connect until you unplug it and restart.
+
+The phone connects to this headset only for calls, so its music stays where it is. This is new and has been tried with an
+emulated Android 15 phone, not yet with a real adapter. [Tell us](https://github.com/sagarchive/anyphone/issues) how yours does.
+
 ## Optional: connect without Wi-Fi
 
 For a train, a hotel or a park: the Mac finds the phone over Bluetooth, and the phone opens a small network just
 for the two. It needs Android 13 or later, and the Mac has no internet meanwhile.
 
 1. In the phone app turn on **Connect without Wi-Fi** while both are connected as usual.
-2. Later, with the phone close by, choose **Connect Without Wi-Fi** in the Mac app. Allow Bluetooth when macOS asks.
+2. Later, with the phone close by, choose **Without Wi-Fi** next to it in the Mac app. Allow Bluetooth when macOS asks.
    It took 12 to 23 seconds when we tried it.
 3. **Phone, Back to Wi-Fi** in the menu bar ends it. It also ends by itself when the phone is gone.
 
 Turn the phone's own hotspot off first; it cannot do both.
+
+## Disconnect, or use another phone
+
+**Disconnect** on the Mac or on the phone holds until you choose **Connect** on either. The Mac then shows nothing of
+the phone but its name.
+
+To add a phone, choose **+** in the Mac app. The Mac uses one phone at a time: choose the other one at the arrows next
+to the phone's name, and the first is disconnected. On the phone, **Add a Mac** pairs it with a second Mac.
 
 ## Check a download
 

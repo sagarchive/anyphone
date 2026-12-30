@@ -62,6 +62,13 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("serve") {
         return finish(serve_config().and_then(serve::run));
     }
+    // `headset FILE NAME`, used by the Mac app. FILE keeps the pairing.
+    #[cfg(not(target_os = "android"))]
+    if let [Some("headset"), Some(file), Some(name)] =
+        [1, 2, 3].map(|i| std::env::args().nth(i)).each_ref().map(|a| a.as_deref())
+    {
+        return finish(anyphone_headset::serve::run(file.as_ref(), name));
+    }
     let Some(a) = args() else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
@@ -182,7 +189,13 @@ fn join(store: &Store, code: &str) -> io::Result<()> {
             Ok(name) => {
                 println!("paired with {name}");
                 let addrs = ticket.addrs.clone();
-                return store.trust(Known { key: ticket.key, addrs, name });
+                return store.trust(Known {
+                    key: ticket.key,
+                    addrs,
+                    name,
+                    parted: false,
+                    door: None,
+                });
             }
             Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => {
                 let why = "refused: a code works once; run `anyphone pair` again for a new one";
@@ -206,7 +219,7 @@ fn connect(store: &Store) -> io::Result<(Node, Dialer)> {
     let to = store.known()?.into_iter().find(|k| !k.addrs.is_empty()).ok_or_else(none)?;
     let node = node::node(to.key, ".".into())?;
     let me = Arc::new(store.identity()?);
-    let dialer = Dialer::spawn(node.peer.clone(), me, device_name(), to.addrs)?;
+    let dialer = Dialer::spawn(node.peer.clone(), me, device_name(), to.addrs, None)?;
     if !node.peer.wait_up(Duration::from_secs(10)) {
         let what = format!("{} is not answering", to.name);
         return Err(io::Error::new(io::ErrorKind::TimedOut, what));

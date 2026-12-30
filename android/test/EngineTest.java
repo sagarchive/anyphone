@@ -35,6 +35,15 @@ public class EngineTest {
         System.out.println("ok " + what);
     }
 
+    static boolean isUp(Object o) {
+        return o instanceof Wire.Device && ((Wire.Device) o).link == Wire.LinkState.Connected;
+    }
+
+    /** Processor time of all engines so far, in nanoseconds. */
+    static long used() {
+        return ProcessHandle.current().children().mapToLong(p -> p.info().totalCpuDuration().map(java.time.Duration::toNanos).orElse(0L)).sum();
+    }
+
     static byte[] unhex(String s) {
         byte[] b = new byte[s.length() / 2];
         for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16);
@@ -91,7 +100,8 @@ public class EngineTest {
         phone.await(Wire.Ready.class);
 
         mac.engine.send(0, start);
-        String page = mac.await(Wire.PairingOffer.class).page;
+        Wire.PairingOffer shown = mac.await(Wire.PairingOffer.class);
+        String page = shown.page;
         String root = page.substring(0, page.indexOf('#'));
         String html = new String(new java.net.URL(root).openStream().readAllBytes(), "UTF-8");
         check(html.contains("Connect this phone to Mac") && !html.contains(page.substring(page.indexOf('#') + 1)), "the pairing page never contains the code");
@@ -110,9 +120,22 @@ public class EngineTest {
         while (!(phone.in.poll(5, TimeUnit.SECONDS) instanceof Wire.Problem)) {}
         check(phone.in.isEmpty() && mac.in.isEmpty(), "a no on the Mac ends it on both sides");
 
+        // The second time by hand: eight digits instead of the QR code, first with a mistake in them.
         mac.engine.send(0, start);
-        page = mac.await(Wire.PairingOffer.class).page;
-        join.code = page.substring(page.indexOf('#') + 1);
+        shown = mac.await(Wire.PairingOffer.class);
+        check(shown.digits.matches("\\d{8}") && !shown.page.contains(shown.digits), "a code of eight digits is shown");
+        join.near.add("127.0.0.1:1");
+        join.near.add(new java.net.URL(shown.page).getAuthority());
+        join.code = shown.digits.replaceAll(".$", shown.digits.endsWith("7") ? "3" : "7");
+        phone.engine.send(0, join);
+        String why = null;
+        while (why == null) {
+            Object o = phone.in.poll(15, TimeUnit.SECONDS);
+            if (o == null) throw new AssertionError("no answer to a wrong code");
+            if (o instanceof Wire.Problem) why = ((Wire.Problem) o).text;
+        }
+        check(why.contains("code is not right") && mac.in.isEmpty(), "a wrong digit gets nowhere: " + why);
+        join.code = shown.digits.substring(0, 4) + " " + shown.digits.substring(4);
         phone.engine.send(0, join);
         mac.await(Wire.PairingRequest.class);
         phone.await(Wire.PairingCheck.class);
@@ -174,6 +197,55 @@ public class EngineTest {
         while (phone.await(Wire.Device.class).link != Wire.LinkState.Connected) {}
         mac.await(Wire.Link.class);
         check(true, "after the Mac app restarts, it reconnects and the waiting message arrives (" + (System.nanoTime() - down) / 1_000_000 + " ms)");
+        // Disconnected by hand on either side it stays so, also after a restart, until somebody chooses Connect.
+        Wire.Part part = new Wire.Part();
+        for (Device by : new Device[] {phone, mac}) {
+            part.on = true;
+            by.engine.send(0, part);
+            while (phone.await(Wire.Device.class).link != Wire.LinkState.Parted) {}
+            while (mac.await(Wire.Device.class).link != Wire.LinkState.Parted) {}
+            for (Device d : new Device[] {phone, mac}) d.engine.send(0, new Wire.NetworkChanged());
+            Thread.sleep(1500);
+            check(phone.in.stream().noneMatch(EngineTest::isUp) && mac.in.stream().noneMatch(EngineTest::isUp), "disconnected on the " + (by == mac ? "Mac" : "phone") + ", it stays so");
+            part.on = false;
+            // The other one of the two brings it back.
+            (by == mac ? phone : mac).engine.send(0, part);
+            while (!isUp(phone.await(Wire.Device.class))) {}
+            while (!isUp(mac.await(Wire.Device.class))) {}
+            check(true, "and Connect on the other one brings it back");
+        }
+        part.on = true;
+        phone.engine.send(0, part);
+        while (mac.await(Wire.Device.class).link != Wire.LinkState.Parted) {}
+        phone.engine.stop();
+        phone = new Device(phoneCommand);
+        check(phone.await(Wire.Device.class).link == Wire.LinkState.Parted, "it is remembered over a restart");
+        Thread.sleep(300);
+        part.on = false;
+        mac.engine.send(0, part);
+        while (!isUp(phone.await(Wire.Device.class))) {}
+        while (!isUp(mac.await(Wire.Device.class))) {}
+        check(true, "and the Mac's Connect still reaches a phone that was started again");
+        // Removed while disconnected: every thread for it has to end instead of turning in circles.
+        part.on = true;
+        phone.engine.send(0, part);
+        while (mac.await(Wire.Device.class).link != Wire.LinkState.Parted) {}
+        phone.engine.send(0, new Wire.Forget());
+        Thread.sleep(300);
+        long before = used(), at = System.nanoTime();
+        Thread.sleep(1000);
+        check((used() - before) * 5 < System.nanoTime() - at, "a removed Mac costs no processor time");
+        // The Mac was never told. Paired again it is the same phone, not a second one.
+        mac.engine.send(0, start);
+        shown = mac.await(Wire.PairingOffer.class);
+        join.near.clear();
+        join.code = shown.page.substring(shown.page.indexOf('#') + 1);
+        phone.engine.send(0, join);
+        mac.await(Wire.PairingRequest.class);
+        mac.engine.send(0, yes);
+        while (!isUp(phone.await(Wire.Device.class))) {}
+        while (!isUp(mac.await(Wire.Device.class))) {}
+        check(true, "removed on the phone while disconnected, it can be paired again");
         Wire.Forget forget = new Wire.Forget();
         mac.engine.send(0, forget);
         while (phone.await(Wire.Device.class).link == Wire.LinkState.Connected) {}

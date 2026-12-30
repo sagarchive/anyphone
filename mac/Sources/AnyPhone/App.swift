@@ -44,8 +44,8 @@ struct AnyPhoneApp: App {
 private struct PhoneCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Message") { Windows.place.isWriting = true; Windows.show(.messages) }.keyboardShortcut("n")
-            Button("Send Files…") { Actions.chooseFiles() }.keyboardShortcut("o")
+            Button("New Message") { Windows.place.isWriting = true; Windows.show(.messages) }.keyboardShortcut("n").disabled(!Model.shared.isConnected)
+            Button("Send Files…") { Actions.chooseFiles() }.keyboardShortcut("o").disabled(!Model.shared.isConnected)
             Divider()
             Button("Add Phone…") { Windows.showPairing() }
         }
@@ -78,6 +78,9 @@ private struct PhoneMenu: View {
         }
         .disabled(!model.isConnected)
         Divider()
+        ForEach(model.phones.filter { $0.link == .connected || $0.link == .parted }) { p in
+            Button("\(p.link == .parted ? "Connect" : "Disconnect") \(p.name)") { model.part(p, p.link != .parted) }
+        }
         if model.nearby.state == .off {
             Button("Connect Without Wi-Fi") { model.nearby.start() }.disabled(model.isConnected || model.phone.map(model.nearby.canReach) != true)
         } else {
@@ -264,7 +267,8 @@ struct SettingsView: View {
                 }
                 .toggleStyle(Switch())
             }
-            if model.extras?.calls == true {
+            if model.headset.isThere && model.isConnected && model.extras?.calls != true { row { calls } }
+            if model.extras?.calls == true || model.usesHeadset {
                 row { labelled("Talk, after answering here, on") { Choice(title: "Talk on", all: [("This Mac", true), ("Phone", false)], value: $speaksHere).frame(width: 180) } }
             }
             row { labelled("Phone camera") { Choice(title: "Phone camera", all: [("Back", false), ("Front", true)], value: $front).frame(width: 160) } }
@@ -279,7 +283,10 @@ struct SettingsView: View {
             Heading("Phones").padding(.top, Space.page).padding(.bottom, Space.gap)
             Hairline()
             ForEach(model.phones) { p in
-                row { labelled(p.name) { Button("Remove…") { removing = p }.buttonStyle(.quiet) } }
+                row { labelled(p.name) { HStack(spacing: Space.gap) {
+                    if p.link == .connected || p.link == .parted { Button(p.link == .parted ? "Connect" : "Disconnect") { model.part(p, p.link != .parted) }.buttonStyle(.quiet) }
+                    Button("Remove…") { removing = p }.buttonStyle(.quiet)
+                } } }
             }
             HStack(spacing: Space.gap) {
                 Button { Windows.showPairing() } label: { Text("Add Phone…").frame(maxWidth: .infinity) }.buttonStyle(.solid)
@@ -294,6 +301,22 @@ struct SettingsView: View {
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
         .paper()
+    }
+
+    @ViewBuilder private var calls: some View {
+        let headset = model.headset
+        labelled("Calls through this Mac") {
+            switch headset.pairing {
+            case .compare(let n):
+                Text(String(format: "%06d", n)).font(.name).monospacedDigit()
+                Button("Same on Phone") { headset.answer(true) }.buttonStyle(.solid)
+            case .waiting:
+                Text("Tap Pair on the phone").font(.label).foregroundStyle(Ink.soft)
+                Button("Cancel") { headset.stopPairing() }.buttonStyle(.quiet)
+            case .no:
+                if headset.canTalk { Text("Ready").font(.label).foregroundStyle(Ink.soft) } else { Button("Set Up") { headset.pair() }.buttonStyle(.quiet) }
+            }
+        }
     }
 
     private func row(@ViewBuilder _ content: () -> some View) -> some View {

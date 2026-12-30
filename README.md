@@ -45,7 +45,7 @@ No account, and no server in between.
 | **Mouse and keyboard** | Control the phone with the Mac's | 🟡 |
 | **Connect without Wi-Fi** | The Mac finds the phone over Bluetooth and joins a small network of its own. No internet on the Mac meanwhile. Android 13 or later | 🟡 |
 | **Ringer and Do Not Disturb** | Switched from the Mac | 🟡 |
-| **Talk through the Mac** | The Mac's microphone and speakers during a call. Android 13 or later, not every phone | 🟠 |
+| **Talk through the Mac** | The Mac's microphone and speakers during a call. Android 13 or later, not every phone. Or without the setup, through a [USB Bluetooth adapter](INSTALL.md#optional-talk-through-the-mac-with-a-usb-bluetooth-adapter) | 🟠 |
 | **App windows** | Each phone app in a Mac window of its own. Android 14 or later | 🟠 |
 | **Screen without a question** | Also while the phone is locked | 🟠 |
 
@@ -57,7 +57,8 @@ No account, and no server in between.
 ## Get started
 
 1. [Download AnyPhone](https://github.com/sagarchive/anyphone/releases/latest) for the Mac and open it. It shows a code.
-2. Scan the code with the phone's camera. The page that opens has the phone app.
+2. Scan the code with the phone's camera. The page that opens has the phone app. With the app already there, you can also
+   tap **Enter code** and type the eight digits below the picture.
 3. Compare the six digits on both screens and choose **Allow**.
 
 Both devices need the same network the first time. Your phone's own hotspot works too. The [install guide](INSTALL.md) covers the
@@ -96,6 +97,7 @@ Measured on a Galaxy S24 Ultra and a MacBook Air:
 - Banking apps and some video services forbid showing their screen, so it stays black.
 - The phone's camera appears in AnyPhone's window. It is not a webcam for other apps.
 - Chats from messaging services can be answered from their notifications, but not read as conversations.
+- Talking through a USB Bluetooth adapter has only been tried with an emulated Android 15 phone, not yet with a real adapter.
 - Only the Galaxy S24 Ultra has been used daily so far. Other models may differ in details.
 
 If you have another phone, [tell us how it went](https://github.com/sagarchive/anyphone/issues).

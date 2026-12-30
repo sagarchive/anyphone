@@ -24,6 +24,7 @@ final class Nearby: NSObject {
     /// The network is known; Bluetooth only carries this Mac's address from now on.
     @ObservationIgnored private var isJoining = false
     @ObservationIgnored private var key: SymmetricKey?
+    @ObservationIgnored private var target: UInt8 = 0
     @ObservationIgnored private var limit: Task<Void, Never>?
     @ObservationIgnored private var work: Task<Void, Never>?
 
@@ -67,10 +68,11 @@ final class Nearby: NSObject {
 
     // MARK: - Finding it
 
-    func start() {
-        guard state == .off, let p = Model.shared.phone, let k = Self.savedKey(p.id) else { return }
+    func start(_ phone: Phone? = nil) {
+        guard state == .off, let p = phone ?? Model.shared.phone, let k = Self.savedKey(p.id) else { return }
         guard CWWiFiClient.shared().interface()?.powerOn() == true else { return fail("Turn on Wi-Fi on this Mac, then try again.") }
         key = SymmetricKey(data: k)
+        target = p.number
         Model.shared.problem = nil
         state = .busy("Looking for the phone")
         wait(30, "The phone was not found. Keep it close, with Bluetooth on.")
@@ -141,7 +143,7 @@ final class Nearby: NSObject {
                 if let mine = self.address(at) {
                     self.tell(mine)
                     // Quicker where Bluetooth has gone, and the phone still listens where it did.
-                    if let p = Model.shared.phone { Model.shared.send(WireAddresses(addrs: at.map { "\($0):1" }), to: p.number) }
+                    Model.shared.send(WireAddresses(addrs: at.map { "\($0):1" }), to: target)
                 }
                 try? await Task.sleep(for: .milliseconds(700))
                 if Task.isCancelled { return }

@@ -6,6 +6,7 @@
 pub mod clip;
 pub mod codec;
 pub mod dial;
+pub mod digits;
 pub mod events;
 pub mod files;
 pub mod local;

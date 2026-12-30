@@ -7,6 +7,7 @@ name = "anyphone"
 version = "0.1.0"
 dependencies = [
  "anyphone-core",
+ "anyphone-headset",
  "getrandom 0.4.4",
  "tempfile",
 ]
@@ -16,6 +17,7 @@ name = "anyphone-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "curve25519-dalek",
  "libc",
  "ring",
  "rustix",
@@ -23,6 +25,10 @@ dependencies = [
  "tempfile",
  "zeroize",
 ]
+
+[[package]]
+name = "anyphone-headset"
+version = "0.1.0"
 
 [[package]]
 name = "arrayvec"
@@ -186,6 +192,7 @@ dependencies = [
  "fiat-crypto",
  "rustc_version",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]

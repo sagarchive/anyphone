@@ -12,7 +12,8 @@ pub const LIVE_KIND: u8 = 250;
 pub const EVERYONE: u8 = 255;
 
 choice! {
-    LinkState { Away, Connecting, Connected }
+    /// `Parted`: disconnected by hand, until someone chooses Connect on either side.
+    LinkState { Away, Connecting, Connected, Parted }
 }
 
 record! {
@@ -21,7 +22,8 @@ record! {
     StartPairing { addrs: Vec<String> }
     StopPairing { unused: Option<bool> }
     ConfirmPairing { accept: bool }
-    Join { code: String }
+    /// What the QR code holds, or the eight digits below it; then `near` says where Macs show such a code.
+    Join { code: String, near: Vec<String> }
     SendFile { path: String, delete_after: bool }
     /// `concealed`: marked secret by the app that copied it.
     ClipChanged { format: u8, data: Bytes, concealed: bool }
@@ -31,9 +33,12 @@ record! {
     /// Where the other device is now. The side that is called knocks there; the ports do not matter then.
     Addresses { addrs: Vec<String> }
     StopStream { stream: u32 }
+    /// Disconnects and stays paired, or connects again.
+    Part { on: bool }
     // ---- engine to app ----
     Ready { name: String, id: String, port: u16 }
-    PairingOffer { code: String, page: String }
+    /// `digits`: the same for typing.
+    PairingOffer { code: String, page: String, digits: String }
     /// The user must compare `check` with the other screen.
     PairingRequest { name: String, check: String }
     /// Shown by the device that scanned the code.
@@ -60,6 +65,7 @@ events! { Local
     207 Normal Forget(Forget);
     208 Normal Addresses(Addresses);
     209 Normal StopStream(StopStream);
+    210 Normal Part(Part);
     220 Normal Ready(Ready);
     221 Normal PairingOffer(PairingOffer);
     222 Normal PairingRequest(PairingRequest);

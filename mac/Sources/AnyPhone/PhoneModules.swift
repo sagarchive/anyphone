@@ -16,8 +16,8 @@ struct PhoneModule: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: Space.edge) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(phone.name).font(.display).lineLimit(1).frame(height: 24)
-                    Text(isTarget ? "Let go to send" : isHere ? network : nearbyState ?? "Not reachable").foregroundStyle(Ink.soft).lineLimit(1).frame(height: 20)
+                    title.frame(height: 24)
+                    Text(isTarget ? "Let go to send" : isHere ? network : nearbyState ?? Model.shared.away(phone)).foregroundStyle(Ink.soft).lineLimit(1).frame(height: 20)
                         .help(isHere && Nearby.isSlow ? "This Mac is on 2.4 GHz. If your router also offers 5 GHz, choose that in the Wi-Fi menu: pictures and calls have more room there." : "")
                 }
                 Spacer(minLength: 0)
@@ -36,17 +36,53 @@ struct PhoneModule: View {
                 Text(isHere ? "Asking the phone how it is." : "It connects by itself on the same Wi-Fi.").foregroundStyle(Ink.soft).lineLimit(1)
             }
             Spacer(minLength: Space.inside)
-            HStack(spacing: Space.gap) {
-                if !isHere, nearby.canReach(phone) {
-                    Button { nearbyState == nil ? nearby.start() : nearby.stop() } label: { Text(nearbyState == nil ? "Connect Without Wi-Fi" : "Cancel").font(.name).lineLimit(1).frame(maxWidth: .infinity, minHeight: 36) }
-                        .buttonStyle(Press(look: nearbyState == nil ? .solid : .quiet, radius: Space.gap)).help("Joins a small network of the phone. This Mac has no internet meanwhile.")
-                } else if let a = all["Screen"] { button("Show Screen", a, .solid).frame(maxWidth: .infinity) }
-                if let a = all["Find"] { button(a.title, a, a.isLive ? .critical : .quiet).frame(width: 96) }
+            // In the narrow panel the bell stands without its word, so that no other word is cut.
+            ViewThatFits(in: .horizontal) {
+                buttons(all, hasWords: true)
+                buttons(all, hasWords: false)
             }
         }
         .module(isTarget ? Ink.inset : Ink.module)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(phone.name), \(isHere ? network : "not reachable")")
+        .accessibilityLabel("\(phone.name), \(isHere ? network : Model.shared.away(phone).lowercased())")
+    }
+
+    private func buttons(_ all: [String: ModuleAction], hasWords: Bool) -> some View {
+        HStack(spacing: Space.gap) {
+            if !isHere, nearby.canReach(phone) {
+                Button { nearbyState == nil ? nearby.start() : nearby.stop() } label: { Text(nearbyState == nil ? "Connect Without Wi-Fi" : "Cancel").font(.name).lineLimit(1).frame(maxWidth: .infinity, minHeight: 36) }
+                    .buttonStyle(Press(look: nearbyState == nil ? .solid : .quiet, radius: Space.gap)).help("Joins a small network of the phone. This Mac has no internet meanwhile.")
+            } else if let a = all["Screen"] { button("Show Screen", a, .solid).frame(minWidth: 128, maxWidth: .infinity) }
+            if let a = all["Find"] {
+                if hasWords { button(a.title, a, a.isLive ? .critical : .quiet).frame(width: 96) } else {
+                    Button(action: a.act) { Image(systemName: a.symbol).font(.symbol()).frame(width: 40, height: 36) }.buttonStyle(Press(look: a.isLive ? .critical : .quiet, radius: Space.gap)).help(a.title).accessibilityLabel(a.title).disabled(!a.isEnabled)
+                }
+            }
+            if isHere {
+                Button { Model.shared.part(phone, true) } label: { Text("Disconnect").font(.name).lineLimit(1).frame(width: 96, height: 36) }
+                    .buttonStyle(Press(look: .quiet, radius: Space.gap)).help("Stays paired. Choose Connect here or on the phone to go on.")
+            }
+        }
+    }
+
+    /// With several phones the name is where to choose another.
+    @ViewBuilder private var title: some View {
+        let model = Model.shared, others = model.phones.filter { $0.number != phone.number }
+        if others.isEmpty { Text(phone.name).font(.display).lineLimit(1) } else {
+            Menu {
+                ForEach(others) { p in
+                    Button(p.link == .parted ? "Connect \(p.name)" : "\(p.name), \(model.away(p).lowercased())") { model.part(p, false) }.disabled(p.link != .parted)
+                }
+                Divider()
+                Button("Add Phone…") { Windows.showPairing() }
+            } label: {
+                HStack(spacing: Space.half) {
+                    Text(phone.name).font(.display).lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down").font(.symbol(12)).foregroundStyle(Ink.soft)
+                }
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).help("Choose Another Phone")
+        }
     }
 
     private func button(_ title: String, _ a: ModuleAction, _ look: Press.Look) -> some View {
@@ -66,6 +102,48 @@ struct PhoneModule: View {
         case .mobile4g: "Connected, on 4G"
         default: "Connected"
         }
+    }
+}
+
+/// No phone is connected: the ones there are, each with its way back, and the way to a new one.
+struct PhoneList: View {
+    private let model = Model.shared
+    private var nearby: Nearby { model.nearby }
+    private var busy: String? { if case .busy(let what) = nearby.state { what } else { nil } }
+
+    var body: some View {
+        let first = model.phones.first { $0.link == .parted && model.calling != $0.number }
+        VStack(spacing: Space.gap) {
+            VStack(spacing: 0) {
+                ForEach(model.phones) { p in
+                    if p.number != model.phones.first?.number { Hairline() }
+                    row(p, p.number == first?.number ? .solid : .quiet)
+                }
+            }
+            .padding(.horizontal, Space.edge)
+            .padding(.vertical, Space.half)
+            .background(Ink.module, in: .rect(cornerRadius: 16, style: .continuous))
+            Button { Windows.showPairing() } label: { Text("Add Phone").font(.name).frame(maxWidth: .infinity, minHeight: 36) }
+                .buttonStyle(Press(look: first == nil ? .solid : .quiet, radius: Space.gap))
+        }
+    }
+
+    private func row(_ p: Phone, _ look: Press.Look) -> some View {
+        let isNear = p.link != .parted && nearby.canReach(p)
+        return HStack(spacing: Space.inside) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.name).font(.name).lineLimit(1)
+                Text(isNear ? busy ?? model.away(p) : model.away(p)).font(.label).foregroundStyle(Ink.soft).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if p.link == .parted, model.calling != p.number {
+                Button("Connect") { model.part(p, false) }.buttonStyle(Press(look: look, radius: Space.gap, isPill: true)).accessibilityLabel("Connect \(p.name)")
+            } else if isNear {
+                Button(busy == nil ? "Without Wi-Fi" : "Cancel") { busy == nil ? nearby.start(p) : nearby.stop() }.buttonStyle(.quiet).fixedSize()
+                    .help("Joins a small network of the phone. This Mac has no internet meanwhile.")
+            }
+        }
+        .frame(minHeight: 56)
     }
 }
 
@@ -150,7 +228,7 @@ struct Feed: View {
         if model.isConnected, let n = model.playing { all.append(.music(n)) }
         all += model.transfers.map { .transfer($0) }
         if model.isConnected, let p = model.pages.onPhone { all.append(.page(p)) }
-        if let c = model.sortedConversations.first(where: { $0.last?.outgoing == false }) { all.append(.message(c)) }
+        if let c = model.sortedConversations.first(where: { $0.last?.outgoing == false }), c.last?.whenMs ?? 0 > model.clearedMs { all.append(.message(c)) }
         return all + model.notifications.map { .note($0) }
     }
 
@@ -160,11 +238,11 @@ struct Feed: View {
     var limit = 6
     var hasVolume = true
     private let model = Model.shared
-    private static let volume: CGFloat = 40, low: CGFloat = 64, high: CGFloat = 96
+    private static let head: CGFloat = 40, volume: CGFloat = 40, low: CGFloat = 64, high: CGFloat = 96
 
     var body: some View {
         let all = Self.all, hasSlider = hasVolume && model.isConnected && model.playing != nil
-        let free = height.map { $0 - Space.gap * 2 - (hasSlider ? Self.volume : 0) }
+        let free = height.map { $0 - Space.gap * 2 - Self.head - (hasSlider ? Self.volume : 0) }
         let room = free.map { max(Int($0 / Self.low), 1) } ?? limit
         let shown = Array(all.count > room ? all.prefix(room - 1) : all[...]), rows = min(all.count, room)
         // What is there shares the height, as far as that still looks like a list.
@@ -173,6 +251,14 @@ struct Feed: View {
             if all.isEmpty {
                 Blank("Nothing new", "tray", model.isConnected ? "Music, messages and notifications from the phone appear here." : "What happens on the phone appears here once it is reachable.")
             } else {
+                HStack {
+                    Heading("Latest")
+                    if model.notifications.contains(where: { !$0.ongoing }) || all.contains(where: { $0.id == "message" }) {
+                        Button("Clear") { model.clearLatest() }.buttonStyle(.quiet).help("Clears the notifications here and on the phone")
+                    }
+                }
+                .padding(.horizontal, Space.gap)
+                .frame(height: Self.head, alignment: .top)
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, item in
                     row(item).frame(height: each)
                     if case .music = item, hasSlider, let n = model.playing {

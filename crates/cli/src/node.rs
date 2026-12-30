@@ -169,7 +169,13 @@ impl Gate for Door {
             if lock(&self.secret).take().is_none() {
                 return;
             }
-            let device = Known { key: conn.peer, addrs: Vec::new(), name: conn.hello.name.clone() };
+            let device = Known {
+                key: conn.peer,
+                addrs: Vec::new(),
+                name: conn.hello.name.clone(),
+                parted: false,
+                door: None,
+            };
             if let Err(e) = self.store.trust(device) {
                 eprintln!("could not save the new device: {e}");
             }

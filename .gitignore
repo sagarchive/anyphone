@@ -2,3 +2,9 @@
 /dist
 /build
 .DS_Store
+/refs
+# About one Mac and other people's code; not for publishing.
+/docs/hardware-audit.md
+/docs/licensing-audit.md
+/docs/n1-centauri-spec.md
+/docs/macos-n1-blocker.md

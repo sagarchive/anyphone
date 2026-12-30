@@ -16,8 +16,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyphone_core::clip::{Clip, ClipSync, Format};
 use anyphone_core::codec::Bytes;
-use anyphone_core::dial::{knock_at, knock_now, listen, put_first, spawn_knocker, Dialer, Gate};
-use anyphone_core::events::Event;
+use anyphone_core::dial::{
+    call, knock_at, knock_now, listen, put_first, spawn_knocker, Dialer, Gate,
+};
+use anyphone_core::digits;
+use anyphone_core::events::{self, Event};
 use anyphone_core::files::{FileEvent, Files, KINDS};
 use anyphone_core::local::{self, LinkState, Local, EVERYONE, LIVE_KIND};
 use anyphone_core::pairing::Ticket;
@@ -31,8 +34,13 @@ use crate::page::{self, Page};
 use crate::store::{Known, Store};
 
 const CLIPBOARD: u8 = 1;
+const PARTED: u8 = 68;
 const MAX_FRAME: usize = 64 * 1024 * 1024;
 const PAIRING_OPEN: Duration = Duration::from_secs(300);
+/// With a guess a second and this many at most, the chance to hit eight digits is one in a million.
+const GUESSES: u32 = 100;
+/// How long a phone may take to answer when somebody chose Connect here.
+const CALLING: Duration = Duration::from_secs(8);
 /// A clip copied this recently is still offered to a device that connects now.
 const CLIP_FRESH: Duration = Duration::from_secs(120);
 
@@ -56,6 +64,11 @@ struct Device {
 struct Pairing {
     secret: Key,
     until: Instant,
+    /// The whole code, and the digits that stand for it.
+    code: String,
+    digits: String,
+    /// How often somebody asked with digits. Each time is one guess.
+    guesses: u32,
 }
 
 pub struct Engine {
@@ -65,6 +78,7 @@ pub struct Engine {
     out: Mutex<Sender<Vec<u8>>>,
     devices: Mutex<HashMap<Key, Device>>,
     pairing: Mutex<Option<Pairing>>,
+    asking: Mutex<()>,
     /// Authenticated, but waiting for the user to compare the digits.
     candidate: Mutex<Option<Secured>>,
     clip: Mutex<ClipSync>,
@@ -113,6 +127,7 @@ pub fn run(config: Config) -> io::Result<()> {
         out: Mutex::new(out),
         devices: Mutex::default(),
         pairing: Mutex::default(),
+        asking: Mutex::default(),
         candidate: Mutex::default(),
         clip: Mutex::new(ClipSync::new(number)),
         last_clip: Mutex::default(),
@@ -157,7 +172,9 @@ impl Engine {
         let me = self.clone();
         let open = Box::new(move || me.pairing_secret().is_some());
         let (name, apk) = (self.config.name.clone(), self.config.apk.clone());
-        page::serve(pages, Page { name, apk, open })?;
+        let me = self.clone();
+        let typed = Box::new(move |share: &digits::Share| me.answer_digits(share));
+        page::serve(pages, Page { name, apk, open, typed })?;
         let (gate, id): (Arc<dyn Gate>, _) = (self.clone(), self.me.clone());
         let engine = self.clone();
         std::thread::spawn(move || engine.problem(listen(&listener, &id, &gate)));
@@ -170,6 +187,19 @@ impl Engine {
             *p = None;
         }
         p.as_ref().map(|p| p.secret)
+    }
+
+    /// The ticket, sealed for whoever knows the digits. Whether that was so only shows when the
+    /// phone then connects, so every question counts as a guess.
+    fn answer_digits(&self, share: &digits::Share) -> Option<Vec<u8>> {
+        // Slow on purpose, and one at a time: typing is slower still.
+        let _one_at_a_time = lock(&self.asking);
+        std::thread::sleep(Duration::from_secs(1));
+        self.pairing_secret()?;
+        let mut pairing = lock(&self.pairing);
+        let p = pairing.as_mut().filter(|p| p.guesses < GUESSES)?;
+        p.guesses += 1;
+        digits::answer(&p.digits, share, p.code.as_bytes()).ok()
     }
 
     fn add(self: &Arc<Self>, known: Known) -> io::Result<()> {
@@ -185,9 +215,12 @@ impl Engine {
         let hooks = Hooks { engine: Arc::downgrade(self), files: files.clone(), number };
         let epoch = getrandom::u64().map_err(io::Error::other)?;
         let peer = Peer::new(known.key, epoch, Box::new(hooks), Tuning::default());
+        if known.parted {
+            peer.part(true);
+        }
         let dialer = if self.config.port.is_none() {
             let (p, me) = (peer.clone(), self.me.clone());
-            Some(Dialer::spawn(p, me, self.config.name.clone(), known.addrs.clone())?)
+            Some(Dialer::spawn(p, me, self.config.name.clone(), known.addrs.clone(), known.door)?)
         } else {
             spawn_knocker(peer.clone())?;
             if let Some((addr, token)) = self.store.knock(&known.key) {
@@ -206,7 +239,7 @@ impl Engine {
             None
         };
         let device = Device { number, known, peer, files, dialer };
-        self.show(&device, LinkState::Away);
+        self.show(&device, if device.known.parted { LinkState::Parted } else { LinkState::Away });
         devices.insert(device.known.key, device);
         Ok(())
     }
@@ -294,7 +327,7 @@ impl Engine {
             Local::Join(j) => {
                 let me = self.clone();
                 std::thread::spawn(move || {
-                    if let Err(e) = me.join(&j.code) {
+                    if let Err(e) = me.join(&j.code, &j.near) {
                         me.problem(format!("Pairing failed: {e}"));
                     }
                 });
@@ -311,6 +344,7 @@ impl Engine {
             }
             Local::Forget(_) => self.forget(device)?,
             Local::Addresses(a) => self.new_addresses(device, &a.addrs)?,
+            Local::Part(p) => self.part_by_hand(device, p.on),
             Local::StopStream(s) => {
                 self.targets(device).iter().for_each(|p| p.stop_live(s.stream));
             }
@@ -331,15 +365,37 @@ impl Engine {
         getrandom::fill(&mut secret).map_err(io::Error::other)?;
         let code = Ticket { key: self.me.public, secret, addrs }.encode();
         *lock(&self.candidate) = None;
-        *lock(&self.pairing) = Some(Pairing { secret, until: Instant::now() + PAIRING_OPEN });
+        let digits = digits::fresh()?;
+        *lock(&self.pairing) = Some(Pairing {
+            secret,
+            until: Instant::now() + PAIRING_OPEN,
+            code: code.clone(),
+            digits: digits.clone(),
+            guesses: 0,
+        });
         let page = format!("http://{host}/#{code}");
-        self.tell(0, &Local::PairingOffer(local::PairingOffer { code, page }));
+        self.tell(0, &Local::PairingOffer(local::PairingOffer { code, page, digits }));
         Ok(())
     }
 
-    fn join(self: &Arc<Self>, code: &str) -> io::Result<()> {
+    /// Trades the digits for the whole code, at whichever Mac shows them.
+    fn look_up(digits: &str, near: &[String]) -> io::Result<String> {
+        let mut last = "no Mac with a code was found. Both need the same Wi-Fi";
+        for at in near {
+            let q = digits::ask(digits)?;
+            let Ok(answer) = page::ask(at, &q.share) else { continue };
+            match q.open(&answer).and_then(|t| String::from_utf8(t).ok()) {
+                Some(code) => return Ok(code),
+                None => last = "the code is not right. Check it on the Mac",
+            }
+        }
+        Err(io::Error::other(last))
+    }
+
+    fn join(self: &Arc<Self>, code: &str, near: &[String]) -> io::Result<()> {
         let bad = || io::Error::other("this is not an AnyPhone code");
-        let ticket = Ticket::decode(code).ok_or_else(bad)?;
+        let looked_up = digits::typed(code).map(|d| Self::look_up(&d, near)).transpose()?;
+        let ticket = Ticket::decode(looked_up.as_deref().unwrap_or(code)).ok_or_else(bad)?;
         let mut last = bad();
         for addr in &ticket.addrs {
             let hello =
@@ -366,11 +422,12 @@ impl Engine {
 
     /// Trusts this device from now on. The phone then connects by itself.
     fn welcome(self: &Arc<Self>, key: Key, name: String, addrs: Vec<SocketAddr>) -> io::Result<()> {
-        let known = Known { key, addrs, name };
+        let known = Known { key, addrs, name, parted: false, door: None };
         self.store.trust(known.clone())?;
         if let Some(d) = lock(&self.devices).get_mut(&key) {
             // Paired before, and one side forgot: same device, perhaps at a new address.
             d.known = known;
+            d.peer.part(false);
             if let Some(dialer) = &d.dialer {
                 dialer.set_addrs(d.known.addrs.clone());
             }
@@ -418,6 +475,69 @@ impl Engine {
             d.peer.retire();
         }
         Ok(())
+    }
+
+    /// Somebody here chose Disconnect or Connect.
+    fn part_by_hand(self: &Arc<Self>, number: u8, on: bool) {
+        let Some(peer) = self.with_device(number, |d| d.peer.clone()) else { return };
+        let me = self.clone();
+        std::thread::spawn(move || {
+            if on {
+                // First of all, or it would dial again as soon as the other side hangs up.
+                me.want(number, !on);
+                let parted = Event::Parted(events::Parted { unused: None });
+                if peer.link() == Link::Up
+                    && peer.send(parted.class(), parted.kind(), parted.encode()).is_ok()
+                {
+                    // The other side has to hear it, or it would call again at once.
+                    let end = Instant::now() + Duration::from_secs(1);
+                    while !peer.is_settled() && peer.link() == Link::Up && Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                return me.part(number, true);
+            }
+            if me.config.port.is_none() {
+                return me.part(number, false);
+            }
+            // This side cannot dial. It asks the phone to, which obeys only this kind of knock.
+            me.with_device(number, |d| me.show(d, LinkState::Connecting));
+            let end = Instant::now() + CALLING;
+            while peer.link() != Link::Up && Instant::now() < end {
+                call(&peer);
+                peer.wait_up(Duration::from_millis(400));
+            }
+            if peer.link() != Link::Up {
+                me.part(number, true);
+                me.problem("The phone did not answer. Open AnyPhone on it and tap Connect. If this Mac is not listed there, choose Add Phone here.");
+            }
+        });
+    }
+
+    fn part(&self, number: u8, on: bool) {
+        let Some(peer) = self.want(number, !on) else { return };
+        let link = if on { LinkState::Parted } else { LinkState::Connecting };
+        self.with_device(number, |d| self.show(d, link));
+        if on {
+            peer.disconnect();
+        }
+    }
+
+    /// Whether this device is wanted, now and after a restart.
+    fn want(&self, number: u8, wanted: bool) -> Option<Arc<Peer>> {
+        let mut devices = lock(&self.devices);
+        let d = devices.values_mut().find(|d| d.number == number)?;
+        if d.known.parted == wanted {
+            d.known.parted = !wanted;
+            d.known.door = d.dialer.as_ref().filter(|_| !wanted).map(Dialer::door);
+            if let Err(e) = self.store.trust(d.known.clone()) {
+                self.problem(e);
+            }
+        }
+        let peer = d.peer.clone();
+        drop(devices);
+        peer.part(!wanted);
+        Some(peer)
     }
 
     fn new_addresses(&self, number: u8, addrs: &[String]) -> io::Result<()> {
@@ -518,6 +638,11 @@ impl Gate for Engine {
         let peer = lock(&self.devices).get(&conn.peer).map(|d| d.peer.clone());
         let Some(peer) = peer else { return };
         let key = conn.peer;
+        // A phone that was disconnected by hand only comes back because somebody chose Connect there.
+        if peer.is_parted() {
+            let number = lock(&self.devices).get(&key).map(|d| d.number);
+            number.into_iter().for_each(|n| self.part(n, false));
+        }
         if let Err(e) = peer.attach(conn) {
             return self.problem(e);
         }
@@ -540,6 +665,7 @@ impl Handler for Hooks {
         match m.kind {
             k if KINDS.contains(&k) => self.files.on_message(peer, &m),
             CLIPBOARD => engine.on_clip(&peer.key, self.number, m.body),
+            PARTED => engine.part(self.number, true),
             // Checked here, so an app never sees bytes that do not decode.
             k if Event::decode(k, &m.body).is_some() => engine.raw(k, self.number, &m.body),
             // From a newer version of the other app.
@@ -569,7 +695,18 @@ impl Handler for Hooks {
 
     fn on_down(&self, _: &Arc<Peer>, _: &io::Error) {
         if let Some(engine) = self.engine.upgrade() {
-            engine.with_device(self.number, |d| engine.show(d, LinkState::Connecting));
+            engine.with_device(self.number, |d| {
+                engine.show(
+                    d,
+                    if d.known.parted { LinkState::Parted } else { LinkState::Connecting },
+                );
+            });
+        }
+    }
+
+    fn on_called(&self, _: &Arc<Peer>) {
+        if let Some(engine) = self.engine.upgrade() {
+            engine.part(self.number, false);
         }
     }
 }

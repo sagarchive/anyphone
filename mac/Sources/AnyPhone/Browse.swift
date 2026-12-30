@@ -9,6 +9,8 @@ final class Thumbs {
     private(set) var images: [String: NSImage] = [:]
     @ObservationIgnored private var asked: Set<String> = []
 
+    func phoneGone() { (images, asked) = ([:], []) }
+
     func want(_ path: String, pixels: UInt32) {
         guard asked.insert(path).inserted else { return }
         Model.shared.ask { WireThumbnailWanted(request: $0, path: path, pixels: pixels) } then: { r in

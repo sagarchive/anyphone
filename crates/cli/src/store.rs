@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 
+use anyphone_core::dial::Door;
 use anyphone_core::secure::{Identity, Key};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,7 +16,14 @@ pub struct Known {
     pub key: Key,
     pub addrs: Vec<SocketAddr>,
     pub name: String,
+    /// Disconnected by hand; also after a restart.
+    pub parted: bool,
+    /// Where a call still arrives meanwhile.
+    pub door: Option<Door>,
 }
+
+/// Stands among the addresses, where versions that do not know it skip it.
+const PARTED: &str = "parted";
 
 pub struct Store {
     dir: PathBuf,
@@ -109,7 +117,9 @@ fn hex(key: &Key) -> String {
 
 fn format(k: &Known) -> String {
     let key = hex(&k.key);
-    let addrs: Vec<String> = k.addrs.iter().map(ToString::to_string).collect();
+    let mut addrs: Vec<String> = k.addrs.iter().map(ToString::to_string).collect();
+    let door = k.door.map(|(port, token)| format!(":{port}:{token}")).unwrap_or_default();
+    addrs.extend(k.parted.then(|| format!("{PARTED}{door}")));
     format!("{key} {} {}\n", addrs.join(","), k.name.replace(['\n', '\r'], " "))
 }
 
@@ -123,8 +133,11 @@ fn parse(line: &str) -> Option<Known> {
     for (i, b) in key.iter_mut().enumerate() {
         *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
     }
+    let parted = addrs.split(',').find_map(|a| a.strip_prefix(PARTED));
+    let door = parted.and_then(|d| d.strip_prefix(':')?.split_once(':'));
+    let door = door.and_then(|(port, token)| Some((port.parse().ok()?, token.parse().ok()?)));
     let addrs = addrs.split(',').filter_map(|a| a.parse().ok()).collect();
-    Some(Known { key, addrs, name: name.into() })
+    Some(Known { key, addrs, name: name.into(), parted: parted.is_some(), door })
 }
 
 #[cfg(test)]
@@ -146,13 +159,17 @@ mod tests {
             key: [1; 32],
             addrs: vec!["10.0.0.2:47800".parse().unwrap()],
             name: "My Mac".into(),
+            parted: true,
+            door: Some((4711, u64::MAX)),
         };
-        let phone = Known { key: [2; 32], addrs: vec![], name: "a\nb".into() };
+        let phone =
+            Known { key: [2; 32], addrs: vec![], name: "a\nb".into(), parted: false, door: None };
         s.trust(mac.clone()).unwrap();
         s.trust(phone).unwrap();
         s.trust(mac.clone()).unwrap();
         let known = Store::open(dir).unwrap().known().unwrap();
         assert_eq!((known.len(), &known[0], known[1].name.as_str()), (2, &mac, "a b"));
+        assert!(!known[1].parted);
         let (one, two) = ("10.0.0.5:9".parse().unwrap(), "10.0.0.6:9".parse().unwrap());
         assert_eq!(s.knock(&[1; 32]), None);
         s.remember_knock(&[1; 32], (one, 7)).unwrap();

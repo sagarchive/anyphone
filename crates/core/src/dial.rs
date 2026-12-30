@@ -23,35 +23,57 @@ const SLOWEST_TRY: Duration = Duration::from_secs(2);
 /// (`Peer::nudge`) do the work, with a rare attempt as a safety net.
 const EAGER_FOR: Duration = Duration::from_secs(60);
 const RARE_TRY: Duration = Duration::from_secs(60);
+/// Follows the token when somebody chose Connect, and does not only happen to be reachable.
+const CALL: u8 = 1;
 
 /// Keeps `peer` connected by dialing it. Runs until the process ends.
 pub struct Dialer {
     addrs: Arc<Mutex<Vec<SocketAddr>>>,
     peer: Arc<Peer>,
+    old: Door,
+    new: Door,
 }
 
+/// Where a call reaches this side, and the token it has to bring.
+pub type Door = (u16, u64);
+
 impl Dialer {
+    /// `door`: the one the other side last heard of, from before this program was started. Only calls use it.
     pub fn spawn(
         peer: Arc<Peer>,
         me: Arc<Identity>,
         name: String,
         addrs: Vec<SocketAddr>,
+        door: Option<Door>,
     ) -> io::Result<Self> {
         let addrs = Arc::new(Mutex::new(addrs));
         let learned = Arc::new(Mutex::new(None));
-        let bind = if has_v6(&addrs) { "[::]:0" } else { "0.0.0.0:0" };
-        let knocks = UdpSocket::bind(bind)?;
+        let any = if has_v6(&addrs) { "[::]" } else { "0.0.0.0" };
+        let bind = |port: u16| UdpSocket::bind(format!("{any}:{port}"));
+        let knocks = bind(door.map_or(0, |d| d.0)).or_else(|_| bind(0))?;
         let port = knocks.local_addr()?.port();
         let listening = peer.clone();
+        let new = (port, peer.epoch);
+        let old = door.unwrap_or(new);
         std::thread::Builder::new().name("anyphone-knock".into()).spawn({
             let (a, l) = (addrs.clone(), learned.clone());
-            move || hear_knocks(&knocks, &listening, &a, &l)
+            move || hear_knocks(&knocks, &listening, old.1, &a, &l)
         })?;
         let (p, a) = (peer.clone(), addrs.clone());
         std::thread::Builder::new()
             .name("anyphone-dial".into())
             .spawn(move || dial_loop(&p, &me, &name, &a, &learned, port))?;
-        Ok(Self { addrs, peer })
+        Ok(Self { addrs, peer, old, new })
+    }
+
+    /// To be kept while disconnected by hand, so that a call still arrives after a restart.
+    pub fn door(&self) -> Door {
+        // The other side learns the new one with the first connection.
+        if self.peer.addr().is_some() {
+            self.new
+        } else {
+            self.old
+        }
     }
 
     /// New addresses, for example from Bonjour after the other device changed networks.
@@ -94,9 +116,14 @@ fn dial_loop(
     let mut eager_until = Instant::now() + EAGER_FOR;
     let mut was_up = false;
     loop {
+        peer.wait_wanted();
         let nudges = peer.wait_status(|link, _| link != Link::Up);
+        // First: for a removed one the waits above no longer wait.
         if peer.is_retired() {
             return;
+        }
+        if peer.is_parted() {
+            continue;
         }
         let started = Instant::now();
         if nudges != seen {
@@ -140,17 +167,25 @@ fn dial_loop(
 /// Where it came from is where the other device is now, also on a network neither has used before.
 fn hear_knocks(
     socket: &UdpSocket,
-    peer: &Peer,
+    peer: &Arc<Peer>,
+    old: u64,
     addrs: &Mutex<Vec<SocketAddr>>,
     learned: &Mutex<Option<SocketAddr>>,
 ) {
-    let mut buf = [0u8; 9];
+    let mut buf = [0u8; 10];
     while let Ok((n, from)) = socket.recv_from(&mut buf) {
-        if buf[..n] == peer.epoch.to_le_bytes() {
+        let token = peer.epoch.to_le_bytes();
+        let is_call = n == 9
+            && buf[8] == CALL
+            && (buf[..8] == token || peer.is_parted() && buf[..8] == old.to_le_bytes());
+        if is_call || buf[..n] == token {
             let known = addrs.lock().unwrap_or_else(PoisonError::into_inner).first().copied();
             if let Some(known) = known {
                 *learned.lock().unwrap_or_else(PoisonError::into_inner) =
                     Some(SocketAddr::new(from.ip().to_canonical(), known.port()));
+            }
+            if is_call && peer.is_parted() {
+                peer.called();
             }
             peer.nudge();
         }
@@ -162,10 +197,13 @@ fn hear_knocks(
 pub fn spawn_knocker(peer: Arc<Peer>) -> io::Result<()> {
     std::thread::Builder::new().name("anyphone-knocker".into()).spawn(move || loop {
         let nudges = peer.wait_status(|link, settled| link != Link::Up && !settled);
+        if peer.is_retired() {
+            return;
+        }
         let (started, mut wait) = (Instant::now(), FIRST_TRY);
-        while peer.link() != Link::Up && !peer.is_settled() {
-            if let Some((addr, token)) = peer.knock_target() {
-                let _best_effort = knock(addr, token);
+        while peer.link() != Link::Up && !peer.is_settled() && !peer.is_retired() {
+            if let Some((addr, token)) = peer.knock_target().filter(|_| !peer.is_parted()) {
+                let _best_effort = knock(addr, &token.to_le_bytes());
             }
             peer.pause(wait, nudges);
             let slowest = if started.elapsed() < EAGER_FOR { SLOWEST_TRY } else { RARE_TRY };
@@ -177,25 +215,36 @@ pub fn spawn_knocker(peer: Arc<Peer>) -> io::Result<()> {
 
 /// Tells the other side once that this one is reachable (again), also with nothing to deliver.
 pub fn knock_now(peer: &Peer) {
+    if let Some((addr, token)) = peer.knock_target().filter(|_| !peer.is_parted()) {
+        knock_around(addr, &token.to_le_bytes());
+    }
+}
+
+/// Somebody chose Connect here. The only knock that a device disconnected by hand obeys.
+pub fn call(peer: &Peer) {
     if let Some((addr, token)) = peer.knock_target() {
-        let _best_effort = knock(addr, token);
-        // On the phone's own hotspot the phone is the gateway, at an address nobody knew before.
-        if let Some(gateway) = sys::gateway().filter(|g| *g != addr.ip()) {
-            let _best_effort = knock(SocketAddr::new(gateway, addr.port()), token);
-        }
+        knock_around(addr, &[&token.to_le_bytes()[..], &[CALL]].concat());
+    }
+}
+
+fn knock_around(addr: SocketAddr, what: &[u8]) {
+    let _best_effort = knock(addr, what);
+    // On the phone's own hotspot the phone is the gateway, at an address nobody knew before.
+    if let Some(gateway) = sys::gateway().filter(|g| *g != addr.ip()) {
+        let _best_effort = knock(SocketAddr::new(gateway, addr.port()), what);
     }
 }
 
 /// The same, where the app knows the other device to be.
 pub fn knock_at(peer: &Peer, at: IpAddr) {
-    if let Some((addr, token)) = peer.knock_target() {
-        let _best_effort = knock(SocketAddr::new(at, addr.port()), token);
+    if let Some((addr, token)) = peer.knock_target().filter(|_| !peer.is_parted()) {
+        let _best_effort = knock(SocketAddr::new(at, addr.port()), &token.to_le_bytes());
     }
 }
 
-fn knock(addr: SocketAddr, token: u64) -> io::Result<usize> {
+fn knock(addr: SocketAddr, what: &[u8]) -> io::Result<usize> {
     let bind = if addr.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
-    UdpSocket::bind(bind)?.send_to(&token.to_le_bytes(), addr)
+    UdpSocket::bind(bind)?.send_to(what, addr)
 }
 
 /// Decides who may connect.
@@ -270,11 +319,11 @@ mod tests {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         socket.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         let at = socket.local_addr().unwrap();
-        knock(at, peer.epoch ^ 1).unwrap();
-        hear_knocks(&socket, &peer, &addrs, &learned);
+        knock(at, &(peer.epoch ^ 1).to_le_bytes()).unwrap();
+        hear_knocks(&socket, &peer, peer.epoch, &addrs, &learned);
         assert_eq!(*learned.lock().unwrap(), None, "a wrong token teaches nothing");
-        knock(at, peer.epoch).unwrap();
-        hear_knocks(&socket, &peer, &addrs, &learned);
+        knock(at, &peer.epoch.to_le_bytes()).unwrap();
+        hear_knocks(&socket, &peer, peer.epoch, &addrs, &learned);
         assert_eq!(*learned.lock().unwrap(), Some("127.0.0.1:47800".parse().unwrap()));
     }
 }

@@ -60,10 +60,10 @@ enum SelfTest {
 
         Windows.showPairing()
         model.send(WireStartPairing(addrs: ["127.0.0.1"]), to: 0)
-        await check("a pairing code is shown") { if case .showing(_, let p) = model.pairing { p.contains("127.0.0.1") } else { false } }
+        await check("a pairing code is shown") { if case .showing(_, let p, let d) = model.pairing { p.contains("127.0.0.1") && d.count == 8 } else { false } }
         try await saveWindow("1-pair-code", "Add Phone")
-        guard case .showing(let code, _) = model.pairing else { return }
-        phone.send(WireJoin(code: code), to: 0)
+        guard case .showing(_, let page, let digits) = model.pairing, let at = URL(string: page)?.port else { return }
+        phone.send(WireJoin(code: digits, near: ["127.0.0.1:\(at)"]), to: 0)
         await check("the Mac asks before pairing") { if case .asking("Galaxy S24 Ultra", _) = model.pairing { true } else { false } }
         try await saveWindow("2-pair-check", "Add Phone")
         model.answerPairing(true)
@@ -71,6 +71,20 @@ enum SelfTest {
         guard model.isConnected else { print("  \(model.problem ?? "no reason given")"); return }
         try await saveWindow("2-paired", "Add Phone")
         Windows.closePairing()
+
+        guard let paired = model.phone else { return }
+        model.part(paired, true)
+        await check("disconnected by hand") { model.phone?.link == .parted }
+        try await Task.sleep(for: .seconds(1))
+        await check("and it stays so", seconds: 0) { model.phone?.link == .parted }
+        await check("only its name is left", seconds: 0) { model.inUse == nil && model.phones.count == 1 && model.notifications.isEmpty && model.conversations.isEmpty && model.calls.isEmpty && model.contacts.isEmpty }
+        Windows.show(.messages)
+        try await saveWindow("2-parted", "AnyPhone")
+        try await save("2-parted-panel", PanelView(), 344, 300)
+        model.part(paired, false)
+        await check("Connect brings it back") { model.isConnected }
+        try await secondPhone(phone, home)
+        try await save("2-connected", PhoneModule(phone: model.phone ?? paired), 440, PhonePage.low)
 
         try await nothingThere()
         try sample(phone)
@@ -197,6 +211,37 @@ enum SelfTest {
         try await gone(phone)
         model.forget(model.phones[0])
         await check("a removed phone is gone") { model.phones.isEmpty }
+    }
+
+    /// One in use at a time: a new phone takes the place of the first, whose things go, and Connect swaps them back.
+    private static func secondPhone(_ phone: Engine, _ home: URL) async throws {
+        let model = Model.shared, one = model.phones[0].number
+        phone.send(WireNotification(key: "one", app: "chat", appName: "Chat", title: "Asha Patel", text: "Lunch?", whenMs: 1))
+        await check("the first phone's notification is here") { model.notifications.map(\.key) == ["one"] }
+        let other = try Engine(program: Bundle.main.url(forAuxiliaryExecutable: "anyphone-engine")!, arguments: [
+            "--home", home.appending(path: "other").path, "--downloads", home.appending(path: "other-in").path, "--name", "Pixel 9",
+        ], handlers: .init(record: { _, _ in }, live: { _, _, _, _ in }, stopped: {}))
+        model.send(WireStartPairing(addrs: ["127.0.0.1"]), to: 0)
+        await check("a code for a second phone") { if case .showing = model.pairing { true } else { false } }
+        guard case .showing(let code, _, _) = model.pairing else { return }
+        other.send(WireJoin(code: code, near: []), to: 0)
+        await check("it asks as well") { if case .asking("Pixel 9", _) = model.pairing { true } else { false } }
+        model.answerPairing(true)
+        await check("the new phone is in use, the first is disconnected") { model.isConnected && model.phone?.name == "Pixel 9" && model.phones.first { $0.number == one }?.link == .parted }
+        await check("nothing of the first is left", seconds: 0) { model.notifications.isEmpty && model.joined == model.inUse }
+        try await save("2-two-panel", PanelView(), 344, 560)
+        guard let two = model.phone else { return }
+        model.part(model.phones[0], false)
+        await check("Connect swaps them") { model.isConnected && model.inUse == one && model.phones.first { $0.number == two.number }?.link == .parted }
+        model.part(model.phones[0], true)
+        await check("none is connected") { model.inUse == nil }
+        try await saveWindow("2-two-parted", "AnyPhone")
+        try await save("2-two-parted-panel", PanelView(), 344, 360)
+        model.forget(two)
+        await check("a disconnected phone can be removed") { model.phones.count == 1 }
+        other.stop()
+        model.part(model.phones[0], false)
+        await check("and the first comes back") { model.isConnected && model.inUse == one }
     }
 
     /// What the phone's own screen would show of the second display.

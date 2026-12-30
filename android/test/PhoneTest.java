@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Sagar Parmar. Free for noncommercial use only, see LICENSE.
 import app.anyphone.*;
 import java.io.*;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -457,10 +460,12 @@ public class PhoneTest implements Engine.Listener {
         Map<String, int[]> all = pressable();
         int right = 0;
         List<int[]> tiles = new ArrayList<>(), rows = new ArrayList<>();
+        // Up to Android 12 the bar at the bottom is higher; there the lowest one shows where the list is cut.
+        int low = all.values().stream().mapToInt(b -> b[3]).max().orElse(height);
         for (Map.Entry<String, int[]> e : all.entrySet()) {
             int[] b = e.getValue();
             // What is cut by the end of the screen is not small, only scrolled.
-            boolean cut = b[3] >= height - 50 * dp || b[1] <= 60 * dp;
+            boolean cut = b[3] >= Math.min(low, height - 50 * dp) || b[1] <= 60 * dp;
             right = Math.max(right, b[2]);
             if (e.getKey().startsWith("no name")) wrong.add("something without a name");
             if (b[2] - b[0] < 48 * dp - 2 || !cut && b[3] - b[1] < 48 * dp - 2) wrong.add(e.getKey() + " is " + Math.round((b[2] - b[0]) / dp) + " x " + Math.round((b[3] - b[1]) / dp));
@@ -785,6 +790,85 @@ public class PhoneTest implements Engine.Listener {
     }
 
     private boolean paired;
+
+    /** Where emulated phones say how to join their radio. */
+    private static final Path RADIO = Paths.get(System.getProperty("java.io.tmpdir"), "netsim.ini");
+
+    /** The engine's headset with an emulated radio in place of the USB stick, joined to that of the phone. */
+    private static final class Radio implements AutoCloseable {
+        private final Process headset;
+        private final Socket air;
+        private final LinkedBlockingQueue<byte[]> said = new LinkedBlockingQueue<>();
+
+        Radio(String engine, Path bond) throws Exception {
+            String port = Files.readAllLines(RADIO).stream().filter(l -> l.startsWith("hci.port=")).findFirst().get().substring(9).trim();
+            air = new Socket("127.0.0.1", Integer.parseInt(port));
+            headset = new ProcessBuilder(engine, "headset", bond.toString(), "Sample Mac Calls").redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            run(() -> {
+                DataInputStream from = new DataInputStream(headset.getInputStream());
+                while (true) {
+                    byte[] b = new byte[Short.toUnsignedInt(Short.reverseBytes(from.readShort()))];
+                    from.readFully(b);
+                    if (b[0] <= 4) air.getOutputStream().write(b);
+                    else said.add(b);
+                }
+            });
+            run(() -> {
+                DataInputStream from = new DataInputStream(air.getInputStream());
+                while (true) {
+                    int kind = from.readByte();
+                    byte[] head = new byte[kind == 2 ? 4 : kind == 3 ? 3 : 2];
+                    from.readFully(head);
+                    int more = kind == 2 ? (head[2] & 255) | (head[3] & 255) << 8 : head[head.length - 1] & 255;
+                    byte[] all = Arrays.copyOf(head, head.length + more);
+                    from.readFully(all, head.length, more);
+                    say(kind, all);
+                }
+            });
+        }
+
+        private interface Pump { void go() throws Exception; }
+
+        private static void run(Pump p) {
+            Thread t = new Thread(() -> {
+                try {
+                    p.go();
+                } catch (Exception e) {
+                    // Closed.
+                }
+            });
+            t.setDaemon(true);
+            t.start();
+        }
+
+        synchronized void say(int kind, byte... body) throws IOException {
+            ByteBuffer b = ByteBuffer.allocate(body.length + 3).order(ByteOrder.LITTLE_ENDIAN);
+            b.putShort((short) (body.length + 1)).put((byte) kind).put(body);
+            headset.getOutputStream().write(b.array());
+            headset.getOutputStream().flush();
+        }
+
+        void say(int kind, int what) throws IOException {
+            say(kind, new byte[] {(byte) what});
+        }
+
+        /** Waits for one kind of news; a problem on the way ends it. */
+        byte[] next(char kind, int seconds) throws Exception {
+            long end = System.currentTimeMillis() + seconds * 1000L;
+            while (true) {
+                byte[] b = said.poll(Math.max(0, end - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+                if (b == null) throw new AssertionError("the headset did not say " + kind);
+                byte[] body = Arrays.copyOfRange(b, 1, b.length);
+                if (b[0] == kind) return body;
+                if (b[0] == 'P') throw new AssertionError(new String(body, StandardCharsets.UTF_8));
+            }
+        }
+
+        @Override public void close() throws IOException {
+            headset.destroy();
+            air.close();
+        }
+    }
 
     private void run(String engine) throws Exception {
         Path home = Files.createTempDirectory("mac");
@@ -1176,7 +1260,74 @@ public class PhoneTest implements Engine.Listener {
             await(int[].class, 20, u -> u[0] == 4 && u[1] == Engine.SOUND && u[2] == 960);
             send(with(new Wire.StreamStop(), s -> s.stream = 4));
         });
+        if (Files.exists(RADIO)) feature("a call through the Mac's own headset", () -> {
+            try (Radio r = new Radio(engine, home.resolve("headset"))) {
+                String address = new String(r.next('R', 15), StandardCharsets.UTF_8);
+                if (Integer.parseInt(shell("getprop ro.build.version.sdk").trim()) >= 31) shell("pm grant " + APP + " android.permission.BLUETOOTH_CONNECT");
+                shell("cmd bluetooth_manager enable; am start -W -n " + APP + "/.MainActivity");
+                Thread.sleep(3000);
+                r.say('C', 1);
+                send(with(new Wire.Headset(), h -> h.address = address));
+                byte[] ours = r.next('N', 30);
+                Wire.Headset theirs = await(Wire.Headset.class, 15, h -> h.number != null || h.problem != null);
+                if (theirs.problem != null) throw new AssertionError(theirs.problem);
+                if (theirs.number != ByteBuffer.wrap(ours).order(ByteOrder.LITTLE_ENDIAN).getInt()) throw new AssertionError("the numbers differ");
+                r.say('Y', 1);
+                shot("19-headset");
+                tap("(?i)pair", 15);
+                r.next('B', 20);
+                r.say('C', 0);
+                Thread.sleep(2000);
+
+                adb("emu", "gsm", "call", "5550177");
+                Wire.Call c = await(Wire.Call.class, 20, x -> x.state == Wire.CallState.Ringing && x.number.contains("5550177"));
+                r.say('W', 1);
+                Thread.sleep(3000);
+                long t = System.nanoTime();
+                r.say('W', 3);
+                boolean wide = r.next('V', 15)[0] == 1;
+                System.out.println("  answered on the Mac, voices there after " + (System.nanoTime() - t) / 1_000_000 + " ms, " + (wide ? "HD voice" : "plain voice"));
+                await(Wire.Call.class, 10, x -> x.state == Wire.CallState.Active);
+                // Back to the phone and to the Mac once more, in the same call.
+                r.say('W', 1);
+                r.next('X', 10);
+                r.say('W', 2);
+                r.next('V', 15);
+                // Emulated phones send voices only with bluetooth.hfp.software_datapath.enabled set.
+                try {
+                    System.out.println("  first piece of sound: " + r.next('S', 3).length + " bytes");
+                } catch (AssertionError e) {
+                    System.out.println("  no sound over the emulated radio");
+                }
+                send(with(new Wire.CallCommand(), k -> { k.id = c.id; k.act = Wire.CallAct.HangUp; }));
+                await(Wire.Call.class, 20, x -> x.state == Wire.CallState.Ended);
+                r.next('X', 10);
+                r.say('W', 0);
+                Thread.sleep(1500);
+            }
+        });
         newer();
+        feature("Disconnect holds until somebody chooses Connect", () -> {
+            shell("am start -W -f 0x10008000 -n " + APP + "/.MainActivity");
+            tap("Disconnect", 10);
+            await(Wire.Device.class, 10, d -> d.link == Wire.LinkState.Parted);
+            Thread.sleep(2000);
+            if (in.stream().anyMatch(o -> o instanceof Wire.Device && ((Wire.Device) o).link == Wire.LinkState.Connected)) throw new AssertionError("it came back by itself");
+            shot("20-disconnected");
+            tap("Add a Mac", 10);
+            tap("Enter code", 10);
+            // The first closes the keyboard, where there is one.
+            shell("input keyevent BACK; sleep 1");
+            if (!screen().contains("Scan code")) shell("input keyevent BACK");
+            tap("Scan code", 10);
+            shell("sleep 1; input keyevent BACK; sleep 1");
+            tap("Cancel", 10);
+            tap("Connect", 10);
+            await(Wire.Device.class, 10, d -> d.link == Wire.LinkState.Connected);
+            mac.send(0, with(new Wire.Part(), p -> p.on = true));
+            tap("Connect", 10);
+            await(Wire.Device.class, 10, d -> d.link == Wire.LinkState.Connected);
+        });
         feature("reconnecting after the phone's Wi-Fi drops", () -> {
             shell("svc wifi disable; svc data disable");
             Thread.sleep(3000);

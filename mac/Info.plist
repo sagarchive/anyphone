@@ -14,7 +14,7 @@
 	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>LSUIElement</key><true/>
-	<key>NSBonjourServices</key><array><string>_anyphone._tcp</string></array>
+	<key>NSBonjourServices</key><array><string>_anyphone._tcp</string><string>_anyphone-code._tcp</string></array>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSHumanReadableCopyright</key><string>© 2026 Sagar Parmar. All rights reserved.</string>
 	<key>ATSApplicationFontsPath</key><string>Fonts</string>

@@ -12,6 +12,8 @@ struct Phone: Identifiable, Equatable {
     var name: String
     var link: WireLinkState
     var status: WireStatus?
+    /// Somebody chose it, here or on the phone; it did not just come into reach.
+    var isChosen = false
 }
 
 struct Transfer: Identifiable, Equatable {
@@ -39,7 +41,7 @@ struct ClipItem: Identifiable, Equatable {
 
 enum Pairing: Equatable {
     case idle
-    case showing(code: String, page: String)
+    case showing(code: String, page: String, digits: String)
     case asking(name: String, check: String)
 }
 
@@ -49,6 +51,10 @@ final class Model {
     static let shared = Model()
 
     private(set) var phones: [Phone] = []
+    /// The phone whose messages, calls and files are here. One at a time; of the others only the name is kept.
+    private(set) var inUse: UInt8?
+    /// The phone that was just paired, once it is connected.
+    private(set) var joined: UInt8?
     private(set) var notifications: [WireNotification] = []
     /// macOS was told not to show any.
     var areNotificationsOff = false
@@ -75,7 +81,12 @@ final class Model {
     /// The call's voices go through this Mac.
     private(set) var speakingHere = false
     var mutedHere = false { didSet { voice.isMuted = mutedHere } }
-    var pairing = Pairing.idle
+    var pairing = Pairing.idle {
+        didSet {
+            guard case .showing(_, let page, _) = pairing else { return announcer.showsCode(at: nil) }
+            announcer.showsCode(at: URL(string: page)?.port)
+        }
+    }
     var problem: String?
     /// As far as this Mac knows; Android does not report it.
     var torch = false
@@ -97,6 +108,7 @@ final class Model {
     let beside = Beside()
     let second = SecondDisplay()
     let nearby = Nearby()
+    let headset = Headset()
     @ObservationIgnored private(set) var port: UInt16 = 0
     let pages = WebPages()
     let widgets = Widgets()
@@ -109,8 +121,22 @@ final class Model {
     @ObservationIgnored lazy var mirror = LiveWindow(stream: 1, title: "Screen")
     @ObservationIgnored lazy var camera = LiveWindow(stream: 3, title: "Camera")
 
-    var phone: Phone? { phones.first { $0.link == .connected } ?? phones.first }
-    var isConnected: Bool { phones.contains { $0.link == .connected } }
+    /// Allowed a moment ago and not connected yet.
+    @ObservationIgnored private var isJoining = false
+    /// Connect was chosen here and the phone has not answered yet.
+    private(set) var calling: UInt8?
+    @ObservationIgnored private var lastUsed: UInt8?
+    @ObservationIgnored private var leaving: Task<Void, Never>?
+    /// What was announced already, so that it is not announced again when the phone comes back.
+    @ObservationIgnored private var told: [String: UInt64] = [:]
+    /// The latest message when Clear was last chosen.
+    private(set) var clearedMs = UInt64(UserDefaults.standard.integer(forKey: "clearedMs"))
+
+    var phone: Phone? { phones.first { $0.number == inUse } ?? phones.first }
+    var isConnected: Bool { phones.contains { $0.number == inUse && $0.link == .connected } }
+
+    /// How a phone that is not here is doing, in two words.
+    func away(_ p: Phone) -> String { calling == p.number ? "Connecting" : p.link == .parted ? "Disconnected" : "Not reachable" }
 
     // MARK: - Engine
 
@@ -152,6 +178,9 @@ final class Model {
             }
         }
         pages.start()
+        #if !SELFTEST
+        headset.look()
+        #endif
         announcer.watchNetwork { [weak self] in self?.send(WireNetworkChanged(), to: 0) }
     }
 
@@ -189,11 +218,13 @@ final class Model {
     // MARK: - From the phone
 
     func take(_ device: UInt8, _ record: any WireRecord) {
+        // A phone that is on its way out still talks for a moment.
+        guard device == 0 || device == inUse || record is WireDevice || record is WireStatus || record is WireUnpaired || record is WireNearbyState || record is WireProblem else { return }
         switch record {
         case let r as WireReady:
             port = r.port
             announcer.start(id: r.id, port: Int32(r.port))
-        case let r as WirePairingOffer: pairing = .showing(code: r.code, page: r.page)
+        case let r as WirePairingOffer: pairing = .showing(code: r.code, page: r.page, digits: r.digits)
         case let r as WirePairingRequest: pairing = .asking(name: r.name, check: r.check)
         case let r as WireDevice: update(device, r)
         case let r as WireStatus: if let i = index(device) { phones[i].status = r }
@@ -224,6 +255,7 @@ final class Model {
         case is WireUnpaired:
             problem = "\(phones.first { $0.number == device }?.name ?? "Your phone") removed this Mac. Pair again to use them together."
             drop(device)
+        case let r as WireHeadset: headset.take(r)
         case let r as WireNearbyState: if let i = index(device) { nearby.take(r, from: phones[i]) }
         case let r as WireRing: Alarm.shared.set(r.on)
         case let r as WireDisplayReady: second.open(r)
@@ -308,13 +340,24 @@ final class Model {
         if let i = index(number) {
             phones[i].link = d.link
             phones[i].name = d.name
-            if was == .connected && d.link != .connected { dropped() }
+            if d.link == .parted { phones[i].isChosen = false } else if was == .parted { phones[i].isChosen = true }
+            if number == inUse, was == .connected, d.link != .connected { dropped() }
         } else {
-            phones.append(Phone(number: number, id: d.id, name: d.name, link: d.link))
+            phones.append(Phone(number: number, id: d.id, name: d.name, link: d.link, isChosen: isJoining))
             if case .asking = pairing { pairing = .idle }
         }
+        if calling == number, d.link == .connected || d.link == .parted { calling = nil }
+        if number == inUse { d.link == .parted ? clear() : d.link == .connected ? leaving?.cancel() : leave() }
         watchClipboard()
-        guard d.link == .connected, was != .connected else { return }
+        guard d.link == .connected, was != .connected, let i = index(number) else { return }
+        if isJoining { (isJoining, joined) = (false, number) }
+        // One at a time: the phone somebody chose stays, the other one waits for its Connect.
+        if let other = phones.first(where: { $0.number != number && $0.link == .connected }) {
+            guard phones[i].isChosen || joined == number else { return send(WirePart(on: true), to: number) }
+            send(WirePart(on: true), to: other.number)
+        }
+        phones[i].isChosen = false
+        use(number)
         problem = nil
         if let i = index(number) { nearby.connected(phones[i]) }
         widgets.connected()
@@ -325,6 +368,41 @@ final class Model {
             try? SMAppService.mainApp.register()
         }
         #endif
+    }
+
+    private func use(_ number: UInt8) {
+        leaving?.cancel()
+        guard inUse != number else { return }
+        clear()
+        inUse = number
+        guard lastUsed != number else { return }
+        lastUsed = number
+        // What a phone cannot send again waits for it, but not for another one.
+        clips.removeAll(where: \.fromPhone)
+        (drafts, told) = ([:], [:])
+    }
+
+    /// Wi-Fi has gaps. Nothing flickers unless the phone is really gone.
+    private func leave() {
+        leaving?.cancel()
+        leaving = Task {
+            try? await Task.sleep(for: .seconds(30))
+            if !Task.isCancelled { clear() }
+        }
+    }
+
+    /// Of a phone that is not connected only its name stays. It sends the rest again.
+    private func clear() {
+        leaving?.cancel()
+        guard inUse != nil else { return }
+        inUse = nil
+        Notifier.shared.removeAll(notifications.map(\.key))
+        (notifications, conversations, contacts, names, calls) = ([], [:], [], [:], [])
+        (playing, art, transfers, results, apps) = (nil, nil, [], [:], [])
+        (waiting, wantedIcons) = ([:], [])
+        widgets.phoneGone()
+        Thumbs.shared.phoneGone()
+        (Windows.place.conversation, Windows.place.isWriting) = (nil, false)
     }
 
     /// The phone is out of reach: nothing live can go on.
@@ -351,6 +429,7 @@ final class Model {
         notifications.insert(n, at: notifications.firstIndex { $0.whenMs <= n.whenMs } ?? notifications.endIndex)
         if notifications.count > 200 { notifications.removeLast() }
         wantIcon(n.app)
+        guard told.updateValue(n.whenMs, forKey: n.key) != n.whenMs || old != nil else { return }
         // Progress ticks and other ongoing updates belong in the list, not on top of your work.
         // After a reconnect the phone sends everything again; what was shown is not shown twice.
         guard old == nil || (!n.ongoing && old != n) else { return }
@@ -370,6 +449,12 @@ final class Model {
     func dismiss(_ n: WireNotification) {
         send(WireRemoved(key: n.key))
         removeNotification(n.key)
+    }
+
+    func clearLatest() {
+        notifications.filter { !$0.ongoing }.forEach(dismiss)
+        clearedMs = conversations.values.compactMap { $0.last?.whenMs }.max() ?? clearedMs
+        UserDefaults.standard.set(Int(clearedMs), forKey: "clearedMs")
     }
 
     func act(_ key: String, action: Int, reply: String? = nil) {
@@ -426,11 +511,18 @@ final class Model {
     // MARK: - Calls
 
     private func update(_ c: WireCall) {
-        let over = c.state == .ended || c.state == .missed
+        let over = c.state == .ended || c.state == .missed, isNew = call?.id != c.id || call?.state != c.state
         call = over ? nil : c
         if over {
             wantsToSpeakHere = false
             stopSpeaking()
+            headset.want(.nothing)
+        } else if usesHeadset {
+            if c.state == .ringing, isNew, speaksHere { headset.want(.near) }
+            if wantsToSpeakHere, c.state == .dialing || c.state == .active {
+                wantsToSpeakHere = false
+                talkThroughHeadset()
+            }
         } else if wantsToSpeakHere, c.can.contains(.speakOnMac) {
             // As with a phone from the same maker: where you answer is where you talk.
             wantsToSpeakHere = false
@@ -442,6 +534,17 @@ final class Model {
 
     func command(_ act: WireCallAct, declineText: String? = nil) {
         guard let call else { return }
+        if usesHeadset {
+            switch act {
+            case .answer where speaksHere:
+                // Android sends the voices to where the call was answered.
+                if call.id == "phone" { return talkThroughHeadset(answering: true) }
+                wantsToSpeakHere = true
+            case .speakOnMac: return talkThroughHeadset()
+            case .speakOnPhone: return headset.want(.nothing)
+            default: break
+            }
+        }
         send(WireCallCommand(id: call.id, act: act, declineText: declineText))
         // Only the phone's own calls hand over their sound. Both wishes at once, and the microphone
         // meanwhile: one after the other cost the first two seconds of the call.
@@ -451,6 +554,28 @@ final class Model {
         if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized { voice.warm(send: toCall) }
         #endif
     }
+
+    /// The one-time setup carries the voices with less delay, so it comes first where it is there.
+    var usesHeadset: Bool { extras?.calls != true && headset.canTalk }
+
+    private func talkThroughHeadset(answering: Bool = false) {
+        headset.want(answering ? .answer : .voices)
+        #if !SELFTEST
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized { voice.warm(send: headset.microphone) }
+        #endif
+        guard answering else { return }
+        // Bluetooth may be off over there. The person calling must not wait for that.
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            guard let call, call.state == .ringing, !speakingHere else { return }
+            headset.want(.nothing)
+            voice.stop()
+            send(WireCallCommand(id: call.id, act: .answer))
+            problem = "Bluetooth did not reach the phone, so you talk on the phone."
+        }
+    }
+
+    func headset(isTalking: Bool) { update(WireCallSound(onMac: isTalking)) }
 
     func dial(_ number: String) {
         wantsToSpeakHere = speaksHere
@@ -470,7 +595,7 @@ final class Model {
         #endif
     }
 
-    private var toCall: @Sendable (Data) -> Void { { [engine] in engine?.sendLive($0, stream: 6, unit: .sound) } }
+    private var toCall: @Sendable (Data) -> Void { if headset.isTalking { headset.microphone } else { { [engine] in engine?.sendLive($0, stream: 6, unit: .sound) } } }
 
     private func startSpeaking(_ allowed: Bool) {
         guard speakingHere else { return }
@@ -543,6 +668,7 @@ final class Model {
     func clearClips() { clips = [] }
 
     func sendFiles(_ urls: [URL]) {
+        guard isConnected else { return problem = "Connect a phone first, then send the files again." }
         for u in urls {
             var folder: ObjCBool = false
             FileManager.default.fileExists(atPath: u.path, isDirectory: &folder)
@@ -585,7 +711,10 @@ final class Model {
 
     // MARK: - Pairing
 
-    func startPairing() { send(WireStartPairing(addrs: Announcer.addresses()), to: 0) }
+    func startPairing() {
+        (isJoining, joined) = (false, nil)
+        send(WireStartPairing(addrs: Announcer.addresses()), to: 0)
+    }
 
     func stopPairing() {
         send(WireStopPairing(), to: 0)
@@ -593,11 +722,20 @@ final class Model {
     }
 
     func answerPairing(_ accept: Bool) {
+        isJoining = accept
         send(WireConfirmPairing(accept: accept), to: 0)
         pairing = .idle
     }
 
+    /// Disconnects and stays paired, or connects again. Holds until someone chooses the other, here or on the phone.
+    func part(_ p: Phone, _ on: Bool) {
+        problem = nil
+        calling = on ? nil : p.number
+        send(WirePart(on: on), to: p.number)
+    }
+
     func forget(_ p: Phone) {
+        if headset.phone == p.id { headset.forget() }
         // Only a phone that is there can be told; the message needs a moment to leave.
         send(WireUnpaired(), to: p.number)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.drop(p.number) }
@@ -605,7 +743,11 @@ final class Model {
 
     private func drop(_ number: UInt8) {
         send(WireForget(), to: number)
-        if let p = phones.first(where: { $0.number == number }), p.link == .connected { dropped() }
+        if number == inUse {
+            dropped()
+            clear()
+        }
+        if number == lastUsed { lastUsed = nil }
         phones.first { $0.number == number }.map(nearby.forget)
         phones.removeAll { $0.number == number }
         watchClipboard()

@@ -206,8 +206,8 @@ struct CallView: View {
         if model.speakingHere, AVCaptureDevice.preferredMicrophoneMode != .voiceIsolation {
             all.append(Answer(name: "Less Noise", symbol: "waveform") { AVCaptureDevice.showSystemUserInterface(.microphoneModes) })
         }
-        if c.can.contains(.speakOnMac) { all.append(Answer(name: "Use Mac", symbol: "laptopcomputer") { model.command(.speakOnMac) }) }
-        if c.can.contains(.speakOnPhone) { all.append(Answer(name: "Use Phone", symbol: "smartphone") { model.command(.speakOnPhone) }) }
+        if c.can.contains(.speakOnMac) || model.usesHeadset && c.state == .active && !model.speakingHere { all.append(Answer(name: "Use Mac", symbol: "laptopcomputer") { model.command(.speakOnMac) }) }
+        if c.can.contains(.speakOnPhone) || model.usesHeadset && model.speakingHere { all.append(Answer(name: "Use Phone", symbol: "smartphone") { model.command(.speakOnPhone) }) }
         if c.can.contains(.decline) { all.append(Answer(name: "Decline", symbol: "phone.down.fill", look: .critical) { model.command(.decline) }) }
         if c.can.contains(.answer) { all.append(Answer(name: "Answer", symbol: "phone.fill", look: .solid) { model.command(.answer) }) }
         if c.can.contains(.hangUp) { all.append(Answer(name: "End", symbol: "phone.down.fill", look: .critical) { model.command(.hangUp) }) }

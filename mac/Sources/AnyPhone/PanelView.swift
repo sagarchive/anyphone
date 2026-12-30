@@ -13,12 +13,14 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: Space.edge) {
             if let n = Notice.current { n }
-            if let p = model.phone {
+            if model.inUse != nil, let p = model.phone {
                 PhoneModule(phone: p, isTarget: isTarget).frame(height: PhonePage.low)
                 Board(plan: Self.plan, actions: PhoneActions.tiles(PhonePage.groups[0].names + PhonePage.groups[1].names))
                 if !Feed.all.isEmpty { Feed(limit: 4, hasVolume: false) }
-            } else {
+            } else if model.phones.isEmpty {
                 empty
+            } else {
+                PhoneList()
             }
             footer
         }
@@ -47,6 +49,7 @@ struct PanelView: View {
         HStack(spacing: Space.half) {
             Button("Open AnyPhone") { Windows.show(.phone) }.buttonStyle(.quiet)
             Spacer()
+            if model.inUse != nil { SymbolButton("Add Phone", "plus") { Windows.showPairing() } }
             SettingsLink { Image(systemName: "gearshape").font(.symbol()).frame(width: 32, height: 32) }
                 .buttonStyle(Press(look: .bare)).help("Settings").accessibilityLabel("Settings")
             SymbolButton("Quit AnyPhone", "power") { NSApp.terminate(nil) }.flush()

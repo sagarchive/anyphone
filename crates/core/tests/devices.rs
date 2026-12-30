@@ -151,7 +151,8 @@ fn pair() -> Pair {
     let relay = Relay::new(listener.local_addr().unwrap());
     serve(&mac.peer, &mac_id, &listener);
     let dialer =
-        Dialer::spawn(phone.peer.clone(), phone_id, "phone".into(), vec![relay.addr]).unwrap();
+        Dialer::spawn(phone.peer.clone(), phone_id, "phone".into(), vec![relay.addr], None)
+            .unwrap();
     assert!(phone.peer.wait_up(Duration::from_secs(5)));
     Pair { mac, phone, relay, dir, _dialer: dialer }
 }

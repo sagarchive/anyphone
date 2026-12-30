@@ -5,12 +5,11 @@ import SwiftUI
 
 struct PairingView: View {
     private let model = Model.shared
-    @State private var copied: String?
 
     var body: some View {
         VStack(spacing: Space.edge) {
             switch model.pairing {
-            case .showing(let code, let page): scan(code, page)
+            case .showing(_, let page, let digits): scan(page, digits)
             case .asking(let name, let check): compare(name, check)
             case .idle: finished
             }
@@ -21,7 +20,7 @@ struct PairingView: View {
         .onDisappear { if case .showing = model.pairing { model.stopPairing() } }
     }
 
-    @ViewBuilder private func scan(_ code: String, _ page: String) -> some View {
+    @ViewBuilder private func scan(_ page: String, _ digits: String) -> some View {
         Text("Scan with your phone").font(.display)
         if let q = Self.qr(page) {
             Image(nsImage: q)
@@ -34,18 +33,20 @@ struct PairingView: View {
                 .frame(maxHeight: .infinity)
                 .accessibilityLabel("Pairing code")
         }
-        Text("With AnyPhone on the phone, tap Scan code there. Without it, use the camera: the page that opens has the app. Both need the same Wi-Fi.")
+        VStack(spacing: Space.gap) {
+            Text("Or tap Enter code on the phone and type").foregroundStyle(Ink.soft)
+            Readout(text: "\(digits.prefix(4)) \(digits.suffix(4))", size: 32)
+                .textSelection(.enabled)
+                .accessibilityLabel("Code \(digits.map(String.init).joined(separator: " "))")
+        }
+        Text("No app on the phone yet? Scan with its camera: the page that opens has it. Both need the same Wi-Fi.")
             .multilineTextAlignment(.center)
             .foregroundStyle(Ink.soft)
             .fixedSize(horizontal: false, vertical: true)
-        Button {
-            model.clipboard.copy(ClipItem(text: code, image: nil, fromPhone: true))
-            copied = code
-        } label: { Text(copied == code ? "Copied. Send It to Your Phone" : "Copy Code Instead").font(.name).frame(maxWidth: .infinity, minHeight: 36) }.buttonStyle(Press(look: .quiet, radius: Space.gap))
             // The engine closes a code after five minutes. Show a fresh one before that.
-            .task(id: code) {
+            .task(id: digits) {
                 try? await Task.sleep(for: .seconds(270))
-                if !Task.isCancelled, case .showing(code, _) = model.pairing { model.startPairing() }
+                if !Task.isCancelled, case .showing(_, _, digits) = model.pairing { model.startPairing() }
             }
     }
 
@@ -63,7 +64,7 @@ struct PairingView: View {
     }
 
     @ViewBuilder private var finished: some View {
-        let done = model.isConnected ? model.phone : nil
+        let done = model.phones.first { $0.number == model.joined && $0.link == .connected }
         Blank(done.map { "\($0.name) is connected" } ?? "Connecting", done == nil ? "arrow.triangle.2.circlepath" : "checkmark.circle", done == nil ? model.problem ?? "This takes a few seconds." : "On the phone, choose what this Mac may use.")
         if done == nil {
             Button { model.startPairing() } label: { Text("Show New Code").font(.name).frame(maxWidth: .infinity, minHeight: 36) }.buttonStyle(Press(look: .quiet, radius: Space.gap))

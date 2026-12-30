@@ -42,6 +42,9 @@ public final class MainActivity extends Activity {
     private Sheet sheet;
     private static final int SCAN = 71;
     private boolean isTyping;
+    /** Another Mac is to be paired although there is one already. */
+    private boolean isAdding;
+    private EditText field;
     /** Walking through what is still off; what was asked once is not asked again. */
     private boolean isGuiding;
     private final Set<String> asked = new HashSet<>();
@@ -184,7 +187,17 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (sheet == null) {
-            super.onBackPressed();
+            LinkService l = LinkService.get();
+            if (l != null && (LinkService.joining != null || LinkService.check != null)) {
+                l.cancelJoin();
+            } else if (isTyping || isAdding) {
+                if (isTyping) isTyping = false;
+                else isAdding = false;
+                LinkService.problem = null;
+                draw();
+            } else {
+                super.onBackPressed();
+            }
             return;
         }
         isGuiding = false;
@@ -204,7 +217,11 @@ public final class MainActivity extends Activity {
     }
 
     private void draw() {
+        // What is typed so far outlives a new drawing.
+        String typed = isTyping && field != null ? field.getText().toString() : "";
+        field = null;
         page.removeAllViews();
+        if (LinkService.hasJoined) isTyping = isAdding = LinkService.hasJoined = false;
         Wire.Device on = LinkService.connected();
         List<Map.Entry<Integer, Wire.Device>> macs;
         synchronized (LinkService.devices) {
@@ -213,14 +230,14 @@ public final class MainActivity extends Activity {
         TextView title = look.display("AnyPhone");
         title.setPadding(0, look.px(12), 0, look.px(12));
         page.addView(title);
-        boolean isSubject = macs.isEmpty() && failure() != null;
+        boolean isPairing = macs.isEmpty() || isAdding, isSubject = isPairing && failure() != null;
         if (LinkService.problem != null && !isSubject) {
             page.addView(notice(LinkService.problem));
             page.addView(look.gap(8));
         }
         if (LinkService.check != null) drawCheck();
         else if (LinkService.joining != null) drawJoining();
-        else if (macs.isEmpty()) drawPairing();
+        else if (isPairing) drawPairing(typed);
         else drawAll(on, macs);
     }
 
@@ -293,54 +310,55 @@ public final class MainActivity extends Activity {
         return p != null && p.startsWith(start) && p.length() > start.length() ? p.substring(start.length()) : null;
     }
 
-    private void drawPairing() {
+    private void drawPairing(String typed) {
         String why = failure();
+        if (why != null) why = Character.toUpperCase(why.charAt(0)) + why.substring(1);
+        if (isTyping) {
+            drawTyping(why, typed);
+            return;
+        }
         if (why == null) {
-            drawHero(picture(R.drawable.ic_laptop, look.soft), "Connect your Mac",
+            drawHero(picture(R.drawable.ic_laptop, look.soft), isAdding ? "Add a Mac" : "Connect your Mac",
                     "On your Mac, open AnyPhone and choose Add Phone. Then scan the code there.");
         } else {
             // The engine cannot tell a no from a request that ran out: both hang up.
-            String what = why.contains("did not allow") ? "The Mac said no, or the request ran out."
-                    : Character.toUpperCase(why.charAt(0)) + why.substring(1).split("\\. ")[0] + ".";
+            String what = why.contains("did not allow") ? "The Mac said no, or the request ran out." : why.split("\\. ")[0] + ".";
             drawHero(picture(R.drawable.ic_alert, look.signalText), "Not connected",
                     what + " Choose Add Phone on your Mac and use the new code.");
         }
-        if (isTyping) {
-            EditText field = look.field("Paste or type the code");
-            page.addView(field);
-            page.addView(look.gap(8));
-            page.addView(look.button("Pair", Look.Kind.SOLID, () -> {
-                // Typed by hand it may be in small letters, with spaces, or without its beginning.
-                String t = field.getText().toString().toUpperCase(java.util.Locale.ROOT).replaceAll("\\s", "");
-                java.util.regex.Matcher m = ScanActivity.SHAPE.matcher(t.contains("ANYPHONE1:") ? t : "ANYPHONE1:" + t);
-                if (m.find()) join(m.group());
-                else field.setError("This is not an AnyPhone code");
-            }));
-            page.addView(look.gap(8));
-            page.addView(look.button("Scan instead", Look.Kind.QUIET, this::scan));
-            return;
-        }
         page.addView(look.button("Scan code", Look.Kind.SOLID, this::scan));
         page.addView(look.gap(8));
-        page.addView(look.button("Enter code", Look.Kind.QUIET, this::enter));
+        page.addView(look.button("Enter code", Look.Kind.QUIET, () -> {
+            isTyping = true;
+            LinkService.problem = null;
+            draw();
+        }));
+        if (isAdding) {
+            page.addView(look.gap(8));
+            page.addView(look.button("Cancel", Look.Kind.QUIET, this::onBackPressed));
+        }
+    }
+
+    /** The eight digits under the QR code. The last one sends them. */
+    private void drawTyping(String why, String typed) {
+        field = look.digits("0000 0000", code -> {
+            getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(page.getWindowToken(), 0);
+            join(code);
+        });
+        field.setContentDescription("Code, eight digits");
+        // A whole code would be sent again.
+        if (typed.length() < 9) field.append(typed);
+        drawHero(field, why == null ? "Enter the code" : "Not connected",
+                why == null ? "On your Mac, open AnyPhone and choose Add Phone. The code is below the picture." : why.endsWith(".") ? why : why + ".");
+        page.addView(look.button("Scan instead", Look.Kind.QUIET, this::scan));
+        EditText shown = field;
+        shown.requestFocus();
+        shown.postDelayed(() -> getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(shown, 0), 200);
     }
 
     private void scan() {
         isTyping = false;
         startActivityForResult(new Intent(this, ScanActivity.class), SCAN);
-    }
-
-    /** Takes a code that was copied, or else gives room to type one. */
-    private void enter() {
-        android.content.ClipData c = getSystemService(android.content.ClipboardManager.class).getPrimaryClip();
-        CharSequence t = c == null || c.getItemCount() == 0 ? null : c.getItemAt(0).getText();
-        java.util.regex.Matcher m = ScanActivity.SHAPE.matcher(t == null ? "" : t);
-        if (m.find()) {
-            join(m.group());
-            return;
-        }
-        isTyping = true;
-        draw();
     }
 
     private void scanned(Intent i) {
@@ -355,6 +373,8 @@ public final class MainActivity extends Activity {
     private void drawAll(Wire.Device on, List<Map.Entry<Integer, Wire.Device>> macs) {
         LinkService l = LinkService.get();
         boolean here = on != null && l != null;
+        // Without the Mac nothing rings any more.
+        isRinging &= here;
         List<Feature> all = features();
         int done = 0;
         for (Feature f : all) if (f.on.getAsBoolean()) done++;
@@ -362,15 +382,33 @@ public final class MainActivity extends Activity {
         LinearLayout first = look.column(), second = look.column();
         List<View> rows = new ArrayList<>();
         for (Map.Entry<Integer, Wire.Device> m : macs) rows.add(mac(m));
+        rows.add(look.device(R.drawable.ic_add, "Add a Mac", "Scan or enter its code", false, () -> {
+            isAdding = true;
+            LinkService.problem = null;
+            draw();
+        }));
         LinearLayout top = look.group(rows);
         top.addView(look.gap(8));
+        int parted = LinkService.parted();
+        // One solid button: what is most wanted now.
+        if (on == null && parted >= 0 && l != null) {
+            LinearLayout.LayoutParams in = Look.wide();
+            in.setMargins(look.px(8), 0, look.px(8), look.px(8));
+            String name = macs.size() > 1 ? "Connect to " + LinkService.name(parted) : "Connect";
+            top.addView(look.button(name, Look.Kind.SOLID, () -> l.part(parted, false)), in);
+        }
         Button show = look.button("Show on Mac", done == 0 ? Look.Kind.QUIET : Look.Kind.SOLID, () -> ShowTile.show(Mirror.VIDEO));
         show.setContentDescription("Show on Mac");
         show.setEnabled(here);
         show.setAlpha(here ? 1 : 0.38f);
         LinearLayout.LayoutParams in = Look.wide();
         in.setMargins(look.px(8), 0, look.px(8), look.px(8));
-        top.addView(show, in);
+        if (here) {
+            top.addView(show, in);
+            LinearLayout.LayoutParams below = Look.wide();
+            below.setMargins(look.px(8), 0, look.px(8), look.px(8));
+            top.addView(look.button("Disconnect", Look.Kind.QUIET, l::partAll), below);
+        }
         first.addView(top, Look.wide());
         first.addView(look.gap(8));
 
@@ -425,15 +463,23 @@ public final class MainActivity extends Activity {
             {"Screen and files", "Mouse and keyboard", "Files and photos", "Camera and mic", "Web pages", "App windows and call sound"}};
 
     private View mac(Map.Entry<Integer, Wire.Device> m) {
-        boolean here = m.getValue().link == Wire.LinkState.Connected;
+        int number = m.getKey();
         String name = m.getValue().name;
-        return look.device(R.drawable.ic_laptop, name, here ? "Connected" : "Not reachable", here, () ->
-                ask(here ? "Connected" : "Not reachable", name, here ? "Remove it and it can no longer connect to this phone until you pair again."
-                                : "Check that both are on the same Wi-Fi. They then connect by themselves.", null,
-                        look.button("Remove", Look.Kind.CRITICAL, () -> {
-                            dismiss();
-                            remove(m.getKey());
-                        }), look.button("Done", Look.Kind.SOLID, this::dismiss)));
+        boolean here = m.getValue().link == Wire.LinkState.Connected, parted = m.getValue().link == Wire.LinkState.Parted;
+        String state = here ? "Connected" : parted ? "Disconnected" : m.getValue().link == Wire.LinkState.Connecting ? "Looking for it" : "Not reachable";
+        String words = here ? "Remove it and it can no longer connect to this phone until you pair again."
+                : parted ? "It stays disconnected until you tap Connect, here or on the Mac. Both stay paired."
+                : "Check that both are on the same Wi-Fi. They then connect by themselves. If this phone was removed on the Mac, remove the Mac here and add it again.";
+        Button remove = look.button("Remove", Look.Kind.CRITICAL, () -> {
+            dismiss();
+            remove(number);
+        });
+        Button last = parted ? look.button("Connect", Look.Kind.SOLID, () -> {
+            dismiss();
+            LinkService l = LinkService.get();
+            if (l != null) l.part(number, false);
+        }) : look.button("Done", Look.Kind.SOLID, this::dismiss);
+        return look.device(R.drawable.ic_laptop, name, state, here, () -> ask(state, name, words, null, remove, last));
     }
 
     /** Files from anywhere on the phone. */

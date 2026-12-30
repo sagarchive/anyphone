@@ -7,6 +7,7 @@ import Network
 @MainActor
 final class Announcer {
     private var service: NetService?
+    private var code: NetService?
     private var monitor: NWPathMonitor?
     private var network: String?
 
@@ -16,6 +17,15 @@ final class Announcer {
         let s = NetService(domain: "", type: "_anyphone._tcp.", name: String(id.prefix(32)), port: port)
         s.publish()
         service = s
+    }
+
+    /// Only while this Mac shows a pairing code: whoever types it on the phone has to find the Mac that shows it.
+    func showsCode(at port: Int?) {
+        guard code?.port != port else { return }
+        code?.stop()
+        // An empty name stands for this Mac's own.
+        code = port.map { NetService(domain: "", type: "_anyphone-code._tcp.", name: "", port: Int32($0)) }
+        code?.publish()
     }
 
     /// Calls `changed` when this Mac joins another network or wakes up, so a dead connection is

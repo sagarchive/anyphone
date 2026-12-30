@@ -5,6 +5,9 @@ package app.anyphone;
 import android.content.Context;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
 
 /** Finds a paired Mac again after its address changed. The Mac announces itself under its id. */
 final class Finder {
@@ -14,6 +17,7 @@ final class Finder {
     private final LinkService link;
     private final NsdManager nsd;
     private Listener listener;
+    private Codes codes;
 
     Finder(LinkService link) {
         this.link = link;
@@ -26,7 +30,7 @@ final class Finder {
         boolean missing = false;
         synchronized (LinkService.devices) {
             for (Wire.Device d : LinkService.devices.values()) {
-                missing |= d.link != Wire.LinkState.Connected;
+                missing |= d.link != Wire.LinkState.Connected && d.link != Wire.LinkState.Parted;
             }
         }
         if (!missing) return;
@@ -41,6 +45,52 @@ final class Finder {
         listener = null;
     }
 
+    private static String at(NsdServiceInfo i) {
+        String host = i.getHost().getHostAddress();
+        return host.contains(":") ? "[" + host + "]:" + i.getPort() : host + ":" + i.getPort();
+    }
+
+    /**
+     * Where Macs show a code right now, for a code that was typed: they announce that only while it is on
+     * their screen. {@code then} gets an empty list if there is none.
+     */
+    void codes(Consumer<List<String>> then) {
+        stopCodes();
+        codes = new Codes(then);
+        nsd.discoverServices("_anyphone-code._tcp.", NsdManager.PROTOCOL_DNS_SD, codes);
+        link.main.postDelayed(codes.end, 8000);
+    }
+
+    void stopCodes() {
+        if (codes == null) return;
+        link.main.removeCallbacks(codes.end);
+        if (codes.started) nsd.stopServiceDiscovery(codes);
+        codes = null;
+    }
+
+    private final class Codes extends Listener {
+        private final List<String> all = new ArrayList<>();
+        private final Runnable end;
+
+        Codes(Consumer<List<String>> then) {
+            end = () -> {
+                if (codes != this) return;
+                stopCodes();
+                then.accept(all);
+            };
+        }
+
+        @Override void resolved(NsdServiceInfo i) {
+            link.main.post(() -> {
+                if (codes != this || i.getHost() == null) return;
+                all.add(at(i));
+                // Another Mac may show one as well; it answers just as fast.
+                link.main.removeCallbacks(end);
+                link.main.postDelayed(end, 600);
+            });
+        }
+    }
+
     private void found(NsdServiceInfo i) {
         if (i.getHost() == null) return;
         int number = -1;
@@ -52,15 +102,18 @@ final class Finder {
         }
         if (number < 0) return;
         Wire.Addresses a = new Wire.Addresses();
-        String host = i.getHost().getHostAddress();
-        a.addrs.add(host.contains(":") ? "[" + host + "]:" + i.getPort() : host + ":" + i.getPort());
+        a.addrs.add(at(i));
         link.local(number, a);
         // It is there now: do not wait for the next try.
         link.local(new Wire.NetworkChanged());
     }
 
-    private final class Listener implements NsdManager.DiscoveryListener {
+    private class Listener implements NsdManager.DiscoveryListener {
         volatile boolean started;
+
+        void resolved(NsdServiceInfo i) {
+            found(i);
+        }
 
         @Override public void onDiscoveryStarted(String type) {
             started = true;
@@ -69,7 +122,7 @@ final class Finder {
         @Override public void onServiceFound(NsdServiceInfo i) {
             nsd.resolveService(i, new NsdManager.ResolveListener() {
                 @Override public void onServiceResolved(NsdServiceInfo i) {
-                    found(i);
+                    resolved(i);
                 }
 
                 @Override public void onResolveFailed(NsdServiceInfo i, int error) {}

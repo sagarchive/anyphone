@@ -33,6 +33,9 @@ for p in used:
 for name, source in (("Space Grotesk", "https://github.com/floriankarsten/space-grotesk"), ("Space Mono", "https://github.com/googlefonts/spacemono")):
     text = pathlib.Path("design/fonts", name.replace(" ", "") + "-OFL.txt").read_text().strip()
     out += [f"## {name} (font)", "", "Licence: OFL-1.1  ", f"Source: {source}", "", "<details><summary>OFL.txt</summary>", "", "```text", text, "```", "", "</details>", ""]
+text = pathlib.Path("crates/headset/firmware/LICENSE-Realtek.txt").read_text().strip()
+out += ["## RTL8761BU firmware (Mac app only, unchanged)", "", "Licence: Realtek, redistribution in binary form  ", "Source: https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git", "",
+        "<details><summary>LICENCE.rtlwifi_firmware.txt</summary>", "", "```text", text, "```", "", "</details>", ""]
 pathlib.Path("THIRD_PARTY_NOTICES.md").write_text("\n".join(out))
 for p in used:
     print(p["name"], p["version"], "|", p["license"])

@@ -365,6 +365,36 @@ final class Look {
         return d;
     }
 
+    /** Room for a code, in two groups of four. {@code done} gets it with the last digit. */
+    EditText digits(String hint, java.util.function.Consumer<String> done) {
+        EditText e = field(hint);
+        e.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        e.setTypeface(bold);
+        e.setTextSize(32);
+        e.setFontFeatureSettings("tnum");
+        e.setGravity(Gravity.CENTER);
+        e.setMinHeight(px(80));
+        e.setHintTextColor(edge);
+        e.addTextChangedListener(new android.text.TextWatcher() {
+            private boolean mine;
+
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (mine) return;
+                String d = s.toString().replaceAll("\\D", "");
+                if (d.length() > 8) d = d.substring(0, 8);
+                mine = true;
+                s.replace(0, s.length(), d.length() > 4 ? d.substring(0, 4) + " " + d.substring(4) : d);
+                mine = false;
+                if (d.length() == 8) done.accept(d);
+            }
+        });
+        return e;
+    }
+
     EditText field(String hint) {
         EditText e = new EditText(a);
         e.setHint(hint);

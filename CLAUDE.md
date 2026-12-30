@@ -16,6 +16,7 @@ Sagar Parmar, dev.sagarparmar@gmail.com.
 |---|---|
 | `crates/core` | pairing, encryption, delivery, files, reconnecting; `events.rs` is the contract for every feature |
 | `crates/cli` | the engine both apps start as a child process and talk to over a pipe |
+| `crates/headset` | a Bluetooth headset in software for a USB radio on the Mac: calls without the cable setup |
 | `android`, `mac` | the two apps |
 | `scripts/wire.py` | writes the contract out in Java and Swift; never edit `Wire.java` or `Wire.swift` |
 | `contract/vectors.txt` | the same bytes checked in all three languages |
@@ -29,11 +30,11 @@ cargo test --release --workspace --exclude netlab     # netlab needs Linux
 cargo clippy --release --workspace --exclude netlab --all-targets -- -D warnings
 python3 scripts/wire.py --check
 cargo build --release -p anyphone && scripts/e2e.sh
-android/build.sh 0.5.4 dist/AnyPhone.apk      # ANDROID_HOME, ANDROID_NDK_HOME
-mac/build.sh 0.5.4 dist dist/AnyPhone.apk     # ANYPHONE_ARCHS=arm64 for one architecture
-SELFTEST=1 mac/build.sh 0.5.4 build/test dist/AnyPhone.apk
+android/build.sh 0.5.5 dist/AnyPhone.apk      # ANDROID_HOME, ANDROID_NDK_HOME
+mac/build.sh 0.5.5 dist dist/AnyPhone.apk     # ANYPHONE_ARCHS=arm64 for one architecture
+SELFTEST=1 mac/build.sh 0.5.5 build/test dist/AnyPhone.apk
 build/test/AnyPhone.app/Contents/MacOS/AnyPhone "$PWD/build/shots" "$PWD/mac/Tests/picture.h264"
-scripts/release.sh 0.5.4                      # everything a release needs, in dist/release
+scripts/release.sh 0.5.5                      # everything a release needs, in dist/release
 ```
 
 ## Rules
@@ -56,10 +57,29 @@ scripts/release.sh 0.5.4                      # everything a release needs, in d
   side also knocks. The phone never tries over mobile data.
 - **Call sound** needs the shell helper, Android 13 and a modem that allows it. macOS refuses the phone's
   Bluetooth voice link, also on Apple's N1 chip. `Slack` waits only as long as Wi-Fi has been seen to hold sound back.
+- **Call sound without debugging** goes only to a headset. `crates/headset` is one, on a USB Bluetooth stick (`Stick.swift`).
+  It connects while the phone rings or somebody talks on the Mac, never otherwise, and is never discoverable. The phone reads
+  its pairing number itself and sends it over the encrypted link, so the Mac compares. Closed ways, do not try again: the
+  Mac's own radio (macOS refuses voice links; the N1 driver opens only for `bluetoothd`, see `scripts/n1-probe.c`), the Mac as a USB headset (needs an Apple
+  entitlement), carrier Wi-Fi calling (needs the SIM). Tried with an emulated Android 15 only, never with a real stick.
+  `bluetoothd` can take a stick for itself; never fight it, and never set NVRAM or stop `bluetoothd` to win.
+  `PhoneTest` joins the emulator's radio through `netsim.ini`; voices flow there only with
+  `bluetooth.hfp.software_datapath.enabled`.
 - **Connect without Wi-Fi** (`Nearby`): Bluetooth only introduces the two, an Android local-only network carries the rest.
   Its key travels over the encrypted link while they are connected. The first search for so young a network often
   misses it, hence four tries; the Mac's address goes to the phone over Bluetooth, because a knock fails once the
   phone's engine has restarted. Samsung switches Wi-Fi back on at home after 3 s, which spoils tests.
+- **The typed code** (`digits.rs`) only fetches what the QR code holds, by a key agreement (CPace) in which eight
+  digits are safe: an eavesdropper learns nothing, an impostor gets one guess a second and 100 in all. The Mac
+  announces `_anyphone-code._tcp` only while a code is on its screen; that is how the phone finds it.
+- **Disconnect** stores the pause on both sides. The phone stops dialling before it says goodbye, or it would be back
+  at once. The Mac cannot dial, so its Connect is a knock of its own kind, the only one a paused phone obeys.
+- **One phone in use at a time** (`Model.inUse`). Commands have no device number, and two phones' messages would mix.
+  The phone somebody chose stays; the other one is disconnected and waits for its Connect. Of a phone that is not
+  connected the Mac keeps only the name: everything goes at once on Disconnect, 30 s after a lost link. The phone sends
+  it again, except the clipboard history and half-written messages, which therefore wait for the same phone.
+- **A call survives a restart of the phone's app**: while disconnected by hand it keeps the port and token the Mac
+  knows (`Known.door`). A phone that removed the Mac meanwhile cannot tell it; the Mac then says to add it again.
 - **A lost phone** is noticed without a heartbeat: 5 s after a network change, or 8 s after something unanswered.
 - **Sound devices are released by the thread that uses them.** Released by another in the middle of a write, they crash.
 - **AirDrop** takes the Mac off Wi-Fi for up to 70 ms twice a second. That is the floor for call delay.

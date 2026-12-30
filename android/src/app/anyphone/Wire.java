@@ -20,7 +20,7 @@ public final class Wire {
     public enum Codec { H264, H265, Av1 }
     public enum CaptureKind { Photo, Scan, Sketch, Markup }
     public enum TouchStage { Begin, Move, Lift }
-    public enum LinkState { Away, Connecting, Connected }
+    public enum LinkState { Away, Connecting, Connected, Parted }
 
     public static final class Action implements Record {
         public static final int KIND = 0;
@@ -567,6 +567,21 @@ public final class Wire {
         static NearbyState get(WireIn i) {
             NearbyState r = new NearbyState();
             r.on = i.bool();
+            return r;
+        }
+    }
+
+    /** Disconnected by hand here. Neither side calls the other until someone chooses Connect. */
+    public static final class Parted implements Record {
+        public static final int KIND = 68;
+        public Boolean unused;
+        @Override public int kind() { return KIND; }
+        @Override public void put(WireOut o) {
+            o.bool(unused != null); if (unused != null) { o.bool(unused); }
+        }
+        static Parted get(WireIn i) {
+            Parted r = new Parted();
+            if (i.present()) { r.unused = i.bool(); }
             return r;
         }
     }
@@ -1351,6 +1366,27 @@ public final class Wire {
         }
     }
 
+    /** The Mac has a Bluetooth headset made of software, which phones give the sound of calls to. From the Mac: pair with this address. From the phone: the number it shows, or what went wrong. */
+    public static final class Headset implements Record {
+        public static final int KIND = 107;
+        public String address = "";
+        public Integer number;
+        public String problem;
+        @Override public int kind() { return KIND; }
+        @Override public void put(WireOut o) {
+            o.text(address);
+            o.bool(number != null); if (number != null) { o.u64(number & 0xffffffffL); }
+            o.bool(problem != null); if (problem != null) { o.text(problem); }
+        }
+        static Headset get(WireIn i) {
+            Headset r = new Headset();
+            r.address = i.text();
+            if (i.present()) { r.number = i.u32(); }
+            if (i.present()) { r.problem = i.text(); }
+            return r;
+        }
+    }
+
     /** Addresses the other device can reach this one at, best first. */
     public static final class StartPairing implements Record {
         public static final int KIND = 200;
@@ -1394,16 +1430,20 @@ public final class Wire {
         }
     }
 
+    /** What the QR code holds, or the eight digits below it; then `near` says where Macs show such a code. */
     public static final class Join implements Record {
         public static final int KIND = 203;
         public String code = "";
+        public ArrayList<String> near = new ArrayList<>();
         @Override public int kind() { return KIND; }
         @Override public void put(WireOut o) {
             o.text(code);
+            o.u64(near.size()); for (String x0 : near) { o.text(x0); }
         }
         static Join get(WireIn i) {
             Join r = new Join();
             r.code = i.text();
+            for (int i0 = i.count(); i0 > 0; i0--) { String x0; x0 = i.text(); r.near.add(x0); }
             return r;
         }
     }
@@ -1504,6 +1544,21 @@ public final class Wire {
         }
     }
 
+    /** Disconnects and stays paired, or connects again. */
+    public static final class Part implements Record {
+        public static final int KIND = 210;
+        public boolean on;
+        @Override public int kind() { return KIND; }
+        @Override public void put(WireOut o) {
+            o.bool(on);
+        }
+        static Part get(WireIn i) {
+            Part r = new Part();
+            r.on = i.bool();
+            return r;
+        }
+    }
+
     public static final class Ready implements Record {
         public static final int KIND = 220;
         public String name = "";
@@ -1524,19 +1579,23 @@ public final class Wire {
         }
     }
 
+    /** `digits`: the same for typing. */
     public static final class PairingOffer implements Record {
         public static final int KIND = 221;
         public String code = "";
         public String page = "";
+        public String digits = "";
         @Override public int kind() { return KIND; }
         @Override public void put(WireOut o) {
             o.text(code);
             o.text(page);
+            o.text(digits);
         }
         static PairingOffer get(WireIn i) {
             PairingOffer r = new PairingOffer();
             r.code = i.text();
             r.page = i.text();
+            r.digits = i.text();
             return r;
         }
     }
@@ -1741,6 +1800,7 @@ public final class Wire {
             case 65: return Page.get(i);
             case 66: return Nearby.get(i);
             case 67: return NearbyState.get(i);
+            case 68: return Parted.get(i);
             case 72: return ListWanted.get(i);
             case 73: return Listing.get(i);
             case 74: return Fetch.get(i);
@@ -1773,6 +1833,7 @@ public final class Wire {
             case 104: return WidgetTap.get(i);
             case 105: return WidgetHide.get(i);
             case 106: return Unpaired.get(i);
+            case 107: return Headset.get(i);
             case 200: return StartPairing.get(i);
             case 201: return StopPairing.get(i);
             case 202: return ConfirmPairing.get(i);
@@ -1783,6 +1844,7 @@ public final class Wire {
             case 207: return Forget.get(i);
             case 208: return Addresses.get(i);
             case 209: return StopStream.get(i);
+            case 210: return Part.get(i);
             case 220: return Ready.get(i);
             case 221: return PairingOffer.get(i);
             case 222: return PairingRequest.get(i);

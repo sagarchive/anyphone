@@ -37,7 +37,7 @@ struct AppsPage: View {
                 }
             }
         }
-        .onAppear { if model.extras?.panes == true { model.send(WireAppsWanted()) } }
+        .onChange(of: model.extras?.panes, initial: true) { _, on in if on == true { model.send(WireAppsWanted()) } }
     }
 
     private var reason: String {

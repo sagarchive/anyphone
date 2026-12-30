@@ -46,6 +46,8 @@ public final class LinkService extends Service implements Engine.Listener, Video
     /** What the screen shows. Changed on the main thread only. */
     static final TreeMap<Integer, Wire.Device> devices = new TreeMap<>();
     static String check, problem;
+    /** Pairing led to a connection; the screen has not taken notice yet. */
+    static boolean hasJoined;
     /** The code this phone is dialling with, until the Mac answers with digits to compare. */
     static String joining;
     static Runnable changed;
@@ -149,6 +151,8 @@ public final class LinkService extends Service implements Engine.Listener, Video
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
         show(0);
+        if (i != null && DISCONNECT.equals(i.getAction())) partAll();
+        if (i != null && CONNECT.equals(i.getAction()) && parted() >= 0) part(parted(), false);
         return START_STICKY;
     }
 
@@ -167,24 +171,38 @@ public final class LinkService extends Service implements Engine.Listener, Video
         widgets.hideAll();
         beside.hide();
         finder.stop();
+        finder.stopCodes();
         nearby.stop();
         engine.stop();
         work.getLooper().quitSafely();
         super.onDestroy();
     }
 
+    private static final String CONNECT = "connect", DISCONNECT = "disconnect";
+
+    private Notification.Action choice(String title, String what) {
+        Intent i = new Intent(this, LinkService.class).setAction(what);
+        return new Notification.Action.Builder(null, title, PendingIntent.getService(this, 0, i, PendingIntent.FLAG_IMMUTABLE)).build();
+    }
+
     /** {@code extra}: further foreground types, needed while the camera, microphone or screen is live. */
     void show(int extra) {
         Wire.Device on = connected();
-        Notification n = new Notification.Builder(this, QUIET)
+        int parted = parted();
+        String mac;
+        synchronized (devices) {
+            mac = devices.isEmpty() ? null : devices.values().iterator().next().name;
+        }
+        Notification.Builder n = new Notification.Builder(this, QUIET)
                 .setSmallIcon(R.drawable.ic_link)
-                .setContentTitle(on == null ? "Waiting for your Mac" : isWatched ? on.name + " shows this screen"
+                .setContentTitle(on == null ? parted >= 0 ? "Disconnected from " + name(parted) : mac == null ? "No Mac added yet" : "Waiting for " + mac : isWatched ? on.name + " shows this screen"
                         : "Connected to " + on.name)
                 .setContentIntent(PendingIntent.getActivity(this, 0,
                         new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
-                .setOngoing(true)
-                .build();
-        startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | extra | live);
+                .setOngoing(true);
+        if (on != null) n.addAction(choice("Disconnect", DISCONNECT));
+        else if (parted >= 0) n.addAction(choice("Connect", CONNECT));
+        startForeground(ID, n.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | extra | live);
     }
 
     private int live;
@@ -202,6 +220,43 @@ public final class LinkService extends Service implements Engine.Listener, Video
     void setLive(int type, boolean on) {
         live = on ? live | type : live & ~type;
         show(0);
+    }
+
+    /** Disconnects and stays paired, or connects again. Holds until somebody chooses the other, here or on the Mac. */
+    void part(int number, boolean on) {
+        Wire.Part p = new Wire.Part();
+        p.on = on;
+        local(number, p);
+    }
+
+    void partAll() {
+        List<Integer> up = new ArrayList<>();
+        synchronized (devices) {
+            for (Map.Entry<Integer, Wire.Device> d : devices.entrySet()) if (d.getValue().link == Wire.LinkState.Connected) up.add(d.getKey());
+        }
+        for (int number : up) part(number, true);
+    }
+
+    static String name(int number) {
+        synchronized (devices) {
+            Wire.Device d = devices.get(number);
+            return d == null ? "your Mac" : d.name;
+        }
+    }
+
+    /** The number of a Mac that was disconnected by hand, or -1. */
+    static int parted() {
+        synchronized (devices) {
+            for (Map.Entry<Integer, Wire.Device> d : devices.entrySet()) if (d.getValue().link == Wire.LinkState.Parted) return d.getKey();
+        }
+        return -1;
+    }
+
+    static boolean isParted(int number) {
+        synchronized (devices) {
+            Wire.Device d = devices.get(number);
+            return d != null && d.link == Wire.LinkState.Parted;
+        }
     }
 
     static Wire.Device connected() {
@@ -261,13 +316,22 @@ public final class LinkService extends Service implements Engine.Listener, Video
         joining = code;
         Wire.Join j = new Wire.Join();
         j.code = code;
-        local(j);
+        // The QR code says where the Mac is; typed digits do not.
+        if (code.matches("\\d{8}")) {
+            finder.codes(macs -> {
+                j.near.addAll(macs);
+                local(j);
+            });
+        } else {
+            local(j);
+        }
         if (changed != null) changed.run();
     }
 
     /** Hangs up for real, so a late Allow on the Mac no longer pairs. The engine starts again by itself. */
     void cancelJoin() {
         check = problem = joining = null;
+        finder.stopCodes();
         if (engine != null) engine.stop();
         if (changed != null) changed.run();
     }
@@ -276,7 +340,14 @@ public final class LinkService extends Service implements Engine.Listener, Video
         Wire.SendFile s = new Wire.SendFile();
         s.path = f.getPath();
         s.deleteAfter = deleteAfter;
-        tell(s);
+        // To one Mac, the one whose name the app says.
+        int to = Engine.EVERYONE;
+        synchronized (devices) {
+            for (Map.Entry<Integer, Wire.Device> d : devices.entrySet()) {
+                if (d.getValue().link == Wire.LinkState.Connected && to == Engine.EVERYONE) to = d.getKey();
+            }
+        }
+        local(to, s);
     }
 
     // ---- from the engine ----------------------------------------------------------------------
@@ -330,8 +401,11 @@ public final class LinkService extends Service implements Engine.Listener, Video
                 before = devices.put(number, d);
             }
             boolean now = d.link == Wire.LinkState.Connected;
+            if (now && (before == null || before.link != Wire.LinkState.Connected)) {
+                if (check != null || joining != null) hasJoined = true;
+                check = joining = problem = null;
+            }
             if (now) {
-                check = joining = null;
                 work.post(this::greet);
                 finder.restart();
             } else if (before != null && before.link == Wire.LinkState.Connected) {
@@ -407,6 +481,7 @@ public final class LinkService extends Service implements Engine.Listener, Video
         else if (r instanceof Wire.DisplayWanted) display(((Wire.DisplayWanted) r).on);
         else if (r instanceof Wire.CaptureWanted) main.post(() -> CaptureActivity.open(this, (Wire.CaptureWanted) r));
         else if (r instanceof Wire.WidgetsWanted) widgets.list();
+        else if (r instanceof Wire.Headset) main.post(() -> HeadsetActivity.open(this, ((Wire.Headset) r).address));
         else if (r instanceof Wire.Nearby) {
             Wire.Device d = devices.get(device);
             if (d != null) nearby.take(d.id, (Wire.Nearby) r);

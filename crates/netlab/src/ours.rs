@@ -71,7 +71,7 @@ pub fn serve(peer: &Arc<Peer>, me: Arc<Identity>, addr: SocketAddr) -> SocketAdd
 
 /// Call on the phone side's thread.
 pub fn connect(peer: &Arc<Peer>, me: Arc<Identity>, addr: SocketAddr) -> Dialer {
-    Dialer::spawn(peer.clone(), me, "phone".into(), vec![addr]).unwrap()
+    Dialer::spawn(peer.clone(), me, "phone".into(), vec![addr], None).unwrap()
 }
 
 /// Endless file from `from` to `to`; returns the counter of bytes that arrived.

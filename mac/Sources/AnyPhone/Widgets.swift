@@ -12,6 +12,8 @@ final class Widgets {
         var id: String, name: String
         var width: CGFloat, height: CGFloat
         var x: CGFloat?, y: CGFloat?
+        /// Whose it is. Another phone does not have it.
+        var phone: String?
     }
 
     private(set) var available: [WireWidget] = []
@@ -27,7 +29,12 @@ final class Widgets {
     private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(placed), forKey: "widgets") }
 
     /// The phone is there (again) and knows of no widgets yet.
-    func connected() { placed.forEach(show) }
+    func connected() { placed.filter { $0.phone == nil || $0.phone == Model.shared.phone?.id }.forEach(show) }
+
+    func phoneGone() {
+        windows.values.forEach { $0.close() }
+        (windows, available, pictures, problems) = ([:], [], [:], [:])
+    }
 
     func ask() { Model.shared.send(WireWidgetsWanted()) }
     func take(_ w: WireWidgets) { available = w.all.sorted { ($0.app, $0.name) < ($1.app, $1.name) } }
@@ -42,7 +49,7 @@ final class Widgets {
 
     func add(_ w: WireWidget) {
         let slot = (UInt32(1)...).first { n in !placed.contains { $0.slot == n } } ?? 1
-        let p = Placed(slot: slot, id: w.id, name: w.name, width: CGFloat(min(max(w.width, 110), 640)), height: CGFloat(min(max(w.height, 110), 480)))
+        let p = Placed(slot: slot, id: w.id, name: w.name, width: CGFloat(min(max(w.width, 110), 640)), height: CGFloat(min(max(w.height, 110), 480)), phone: Model.shared.phone?.id)
         placed.append(p)
         save()
         show(p)

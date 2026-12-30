@@ -49,6 +49,8 @@ pub trait Handler: Send + Sync {
     /// The encoder of this stream must produce a key picture now.
     fn on_key_wanted(&self, _peer: &Arc<Peer>, _stream: u32) {}
     fn on_down(&self, _peer: &Arc<Peer>, _reason: &io::Error) {}
+    /// The other side, disconnected by hand, asks for the connection again.
+    fn on_called(&self, _peer: &Arc<Peer>) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +80,8 @@ struct Shared {
     writer_asleep: bool,
     readers_asleep: usize,
     retired: bool,
+    /// Disconnected by hand: neither dials nor knocks.
+    parted: bool,
 }
 
 pub struct Peer {
@@ -112,6 +116,7 @@ impl Peer {
                 writer_asleep: false,
                 readers_asleep: 0,
                 retired: false,
+                parted: false,
             }),
             work: Condvar::new(),
             room: Condvar::new(),
@@ -304,6 +309,10 @@ impl Peer {
         let (sealer, opener, socket) = conn.split()?;
         let writer_socket = socket.try_clone()?;
         let mut s = self.lock();
+        // Somebody disconnected while this connection was being made.
+        if s.parted {
+            return Err(io::Error::other("disconnected by hand"));
+        }
         if let Some(old) = s.live.take() {
             let _already_closed = old.socket.shutdown(Shutdown::Both);
         }
@@ -354,6 +363,28 @@ impl Peer {
 
     pub fn is_retired(&self) -> bool {
         self.lock().retired
+    }
+
+    /// From now on there is no new connection, or there may be one again. One that is up stays, so
+    /// that the other side can still be told.
+    pub fn part(&self, on: bool) {
+        self.lock().parted = on;
+        if !on {
+            self.nudge();
+        }
+    }
+
+    pub fn is_parted(&self) -> bool {
+        self.lock().parted
+    }
+
+    /// Returns once this device is wanted, at once if it always was.
+    pub fn wait_wanted(&self) {
+        let _unused = self.status.wait_while(self.lock(), |s| s.parted && !s.retired);
+    }
+
+    pub fn called(self: &Arc<Self>) {
+        self.handler.on_called(self);
     }
 
     fn detach(self: &Arc<Self>, id: u64, reason: &io::Error) {

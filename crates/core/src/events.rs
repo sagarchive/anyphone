@@ -121,6 +121,8 @@ record! {
     Nearby { key: Bytes, open: bool }
     /// From the phone: whether it can be found that way.
     NearbyState { on: bool }
+    /// Disconnected by hand here. Neither side calls the other until someone chooses Connect.
+    Parted { unused: Option<bool> }
     Hotspot { ssid: String, password: String }
     Link { url: String }
     /// The web page open on this device right now, so that the other can go on with it. Without an
@@ -214,6 +216,9 @@ record! {
     CallSound { on_mac: bool, problem: Option<String> }
     /// Pairing was ended on the other side, so there is nobody to look for any more.
     Unpaired { unused: Option<bool> }
+    /// The Mac has a Bluetooth headset made of software, which phones give the sound of calls to.
+    /// From the Mac: pair with this address. From the phone: the number it shows, or what went wrong.
+    Headset { address: String, number: Option<u32>, problem: Option<String> }
 }
 
 events! { Event
@@ -242,6 +247,7 @@ events! { Event
     65 Normal Page(Page);
     66 Normal Nearby(Nearby);
     67 Normal NearbyState(NearbyState);
+    68 Normal Parted(Parted);
     72 Normal ListWanted(ListWanted);
     73 Normal Listing(Listing);
     74 Normal Fetch(Fetch);
@@ -274,6 +280,7 @@ events! { Event
     104 Interactive WidgetTap(WidgetTap);
     105 Normal WidgetHide(WidgetHide);
     106 Normal Unpaired(Unpaired);
+    107 Normal Headset(Headset);
 }
 
 #[cfg(test)]

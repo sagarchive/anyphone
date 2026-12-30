@@ -263,7 +263,10 @@ final class Nearby {
             }
             Wire.Addresses a = new Wire.Addresses();
             a.addrs.add(at);
-            link.local(link.number(k.getKey()), a);
+            int number = link.number(k.getKey());
+            link.local(number, a);
+            // Somebody at the Mac asked for this.
+            if (LinkService.isParted(number)) link.part(number, false);
             link.local(new Wire.NetworkChanged());
             Log.i(LinkService.TAG, "nearby: the Mac is there");
             return;

@@ -12,5 +12,9 @@ workspace = true
 anyphone-core = { path = "../core" }
 getrandom = "0.4.4"
 
+# Only the Mac plays a headset.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+anyphone-headset = { path = "../headset" }
+
 [dev-dependencies]
 tempfile = "3"

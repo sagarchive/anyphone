@@ -28,7 +28,7 @@ final class Sheet extends FrameLayout {
     private float from, began;
     private VelocityTracker speed;
 
-    /** {@code buttons}: the strong one last. {@code closed}: called when it is gone, however that came. */
+    /** {@code buttons}: the strong one second; a third gets a line of its own. {@code closed}: called when it is gone, however that came. */
     Sheet(Look look, String over, String title, String words, Runnable closed, View... buttons) {
         super(look.a);
         this.look = look;
@@ -62,7 +62,11 @@ final class Sheet extends FrameLayout {
         body.addView(look.gap(12));
         body.addView(look.body(words));
         body.addView(look.gap(24));
-        body.addView(buttons.length == 2 ? look.pair(buttons[0], buttons[1]) : buttons[0], Look.wide());
+        body.addView(buttons.length >= 2 ? look.pair(buttons[0], buttons[1]) : buttons[0], Look.wide());
+        if (buttons.length == 3) {
+            body.addView(look.gap(8));
+            body.addView(buttons[2], Look.wide());
+        }
         ScrollView scroll = new ScrollView(look.a);
         scroll.addView(body);
         scroll.setVerticalScrollBarEnabled(false);

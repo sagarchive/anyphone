@@ -27,7 +27,7 @@ final class NoteCard {
 
     /// False when it is not wanted, or a call is there: then macOS shows it.
     func show(_ n: WireNotification) -> Bool {
-        guard Self.isOn, Model.shared.call == nil else { return false }
+        guard Self.isOn, !CallCard.shared.isShown else { return false }
         // Somebody is typing an answer to the one before.
         guard !(isHeld && note?.key != n.key && panel?.isKeyWindow == true) else { return false }
         note = n

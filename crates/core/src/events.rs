@@ -151,6 +151,7 @@ record! {
         /// 1 for the real screen, 16 and up for app windows. Asking again gives it another size.
         stream: u32,
     }
+    /// 0 from the phone: the link was down there, and nothing from before it goes on.
     StreamStop { stream: u32 }
     StreamInfo { stream: u32, width: u32, height: u32, rotation: u32, codec: Codec }
     /// The decoder lost a frame and needs a complete one.

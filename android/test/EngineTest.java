@@ -226,6 +226,25 @@ public class EngineTest {
         while (!isUp(phone.await(Wire.Device.class))) {}
         while (!isUp(mac.await(Wire.Device.class))) {}
         check(true, "and the Mac's Connect still reaches a phone that was started again");
+        // A phone that got another address meanwhile could not say so. Only the Mac's engine knows its network's addresses.
+        if (System.getProperty("os.name").startsWith("Mac")) {
+            part.on = true;
+            phone.engine.send(0, part);
+            while (mac.await(Wire.Device.class).link != Wire.LinkState.Parted) {}
+            mac.engine.stop();
+            Path knocks = t.resolve("mac/knocks");
+            // An address reserved for documents: nobody is there.
+            Files.writeString(knocks, Files.readString(knocks).replaceFirst(" [0-9.]+:", " 192.0.2.1:"));
+            mac = new Device(macCommand);
+            mac.await(Wire.Ready.class);
+            Thread.sleep(300);
+            phone.in.clear();
+            part.on = false;
+            mac.engine.send(0, part);
+            while (!isUp(phone.await(Wire.Device.class))) {}
+            while (!isUp(mac.await(Wire.Device.class))) {}
+            check(true, "and a phone that has got another address");
+        }
         // Removed while disconnected: every thread for it has to end instead of turning in circles.
         part.on = true;
         phone.engine.send(0, part);

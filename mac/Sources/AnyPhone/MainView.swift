@@ -575,6 +575,7 @@ struct CallsPage: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if let c = model.call, c.state == .active { now(c); Hairline() }
                     ForEach(people, id: \.id) { c in
                         ForEach(c.numbers, id: \.self) { n in row(c.name, n, n); Hairline() }
                     }
@@ -588,6 +589,17 @@ struct CallsPage: View {
             }
             .frame(maxWidth: .infinity)
         }
+    }
+
+    /// A call taken on the phone is not in the notch. From here it still comes to the Mac, or ends.
+    private func now(_ c: WireCall) -> some View {
+        Line(c.name.isEmpty ? (c.number.isEmpty ? "Unknown Number" : model.name(c.number)) : c.name) { Face(number: c.number) } more: {
+            Text(model.speakingHere ? "Talking on this Mac" : "Talking on the phone").lineLimit(1)
+        } end: {
+            if model.canSpeakHere(c) { SymbolButton("Use Mac", "laptopcomputer") { model.command(.speakOnMac) } }
+            SymbolButton("End", "phone.down.fill", .critical) { model.command(.hangUp) }.flush()
+        }
+        .frame(minHeight: 60)
     }
 
     private func detail(_ e: WireCallLogEntry) -> String {

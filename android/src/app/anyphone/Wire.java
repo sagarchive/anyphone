@@ -828,6 +828,7 @@ public final class Wire {
         }
     }
 
+    /** 0 from the phone: the link was down there, and nothing from before it goes on. */
     public static final class StreamStop implements Record {
         public static final int KIND = 82;
         public int stream;

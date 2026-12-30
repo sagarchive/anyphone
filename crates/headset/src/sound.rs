@@ -58,11 +58,13 @@ mod tests {
     use super::*;
 
     fn level(down: usize, up: usize, hz: f32, from: f32) -> f32 {
-        let pcm: Vec<i16> = (0..9600).map(|i| ((i as f32 * hz * 2.0 * PI / from).sin() * 8000.0) as i16).collect();
+        let pcm: Vec<i16> =
+            (0..9600).map(|i| ((i as f32 * hz * 2.0 * PI / from).sin() * 8000.0) as i16).collect();
         let out = Rate::new(down, up).take(&pcm);
         assert_eq!(out.len(), 9600 * up / down);
         let rest = &out[out.len() / 4..];
-        (rest.iter().map(|s| f32::from(*s).powi(2)).sum::<f32>() / rest.len() as f32).sqrt() / 5657.0
+        (rest.iter().map(|s| f32::from(*s).powi(2)).sum::<f32>() / rest.len() as f32).sqrt()
+            / 5657.0
     }
 
     #[test]

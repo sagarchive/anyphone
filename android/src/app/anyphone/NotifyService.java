@@ -57,10 +57,13 @@ public final class NotifyService extends NotificationListenerService {
         }
         l.work.post(this::sendAll);
         l.main.post(l.media::watch);
+        l.main.post(() -> l.show(0));
     }
 
     @Override public void onListenerDisconnected() {
         running = null;
+        LinkService l = LinkService.get();
+        if (l != null) l.main.post(() -> l.show(0));
     }
 
     void sendAll() {
@@ -96,6 +99,8 @@ public final class NotifyService extends NotificationListenerService {
     private void post(LinkService l, StatusBarNotification s) {
         Notification n = s.getNotification();
         if (Notification.CATEGORY_CALL.equals(n.category) && l.calls.fromNotification(s)) return;
+        // Some apps turn the notification of a call into another one when it ends.
+        l.calls.notificationGone(s.getKey());
         boolean summary = (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
         boolean media = n.extras.get(Notification.EXTRA_MEDIA_SESSION) != null;
         boolean ongoing = (n.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_FOREGROUND_SERVICE)) != 0;

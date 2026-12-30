@@ -47,6 +47,8 @@ public final class MainActivity extends Activity {
     private EditText field;
     /** Walking through what is still off; what was asked once is not asked again. */
     private boolean isGuiding;
+    /** The walk that starts by itself after pairing. It leaves out what needs a cable. */
+    private boolean isFirst;
     private final Set<String> asked = new HashSet<>();
 
     /** One feature the user can switch on, and what Android needs for it. */
@@ -221,7 +223,10 @@ public final class MainActivity extends Activity {
         String typed = isTyping && field != null ? field.getText().toString() : "";
         field = null;
         page.removeAllViews();
-        if (LinkService.hasJoined) isTyping = isAdding = LinkService.hasJoined = false;
+        if (LinkService.hasJoined) {
+            isTyping = isAdding = LinkService.hasJoined = false;
+            getPreferences(MODE_PRIVATE).edit().remove(GUIDED).apply();
+        }
         Wire.Device on = LinkService.connected();
         List<Map.Entry<Integer, Wire.Device>> macs;
         synchronized (LinkService.devices) {
@@ -238,7 +243,20 @@ public final class MainActivity extends Activity {
         if (LinkService.check != null) drawCheck();
         else if (LinkService.joining != null) drawJoining();
         else if (isPairing) drawPairing(typed);
-        else drawAll(on, macs);
+        else {
+            drawAll(on, macs);
+            if (on != null) guideOnce();
+        }
+    }
+
+    /** Everything Android has to be asked for, one after the other, as soon as there is a Mac to use it. */
+    private void guideOnce() {
+        android.content.SharedPreferences kept = getPreferences(MODE_PRIVATE);
+        if (sheet != null || isGuiding || kept.getBoolean(GUIDED, false)) return;
+        kept.edit().putBoolean(GUIDED, true).apply();
+        isGuiding = isFirst = true;
+        asked.clear();
+        guide();
     }
 
     /** What went wrong, with the only colour there is. */
@@ -437,6 +455,7 @@ public final class MainActivity extends Activity {
             second.addView(look.gap(8));
             List<View> each = new ArrayList<>();
             for (Feature f : all) if (List.of(g).indexOf(f.title) > 0) each.add(look.setting(f.title, f.what, f.on.getAsBoolean(), () -> explain(f, null)));
+            if (g == GROUPS[0]) each.add(look.setting("Hide the connection notice", "The one shown while connected", isHidden(), this::explainNotice));
             second.addView(look.group(each), Look.wide());
         }
 
@@ -531,6 +550,7 @@ public final class MainActivity extends Activity {
         m.addView(look.gap(16));
         m.addView(look.button(done == 0 ? "Start" : "Continue", done == 0 ? Look.Kind.SOLID : Look.Kind.QUIET, () -> {
             isGuiding = true;
+            isFirst = false;
             asked.clear();
             guide();
         }));
@@ -541,15 +561,75 @@ public final class MainActivity extends Activity {
     private void explain(Feature f, String over) {
         boolean on = f.on.getAsBoolean();
         boolean mayBeGrey = !on && fromFile && (f.title.equals(NOTES) || f.title.equals(CONTROL));
-        String words = f.why + (mayBeGrey ? "\n\nIs the switch grey in Android's settings? Open the app info there, tap the three dots at the top, then Allow restricted settings." : "");
+        String words = f.why + (on ? "" : steps(f.title)) + (mayBeGrey ? "\n\nIs the switch grey, or refused? Tap App info below and choose Allow restricted settings: behind the three dots at the top, or at the end of the page. Then try again." : "");
         Button go = on ? f.end != null ? described("Turn off", f, Look.Kind.CRITICAL, f.end) : described("Settings", f, Look.Kind.QUIET, () -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self())))
                 : described("Allow", f, Look.Kind.SOLID, f.ask);
+        Button info = look.button("App info", Look.Kind.QUIET, () -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self())));
         Button no = over != null ? look.button("Skip", Look.Kind.QUIET, () -> {
             dismiss();
             guide();
-        }) : mayBeGrey ? look.button("App info", Look.Kind.QUIET, () -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self())))
+        }) : mayBeGrey ? info
                 : look.button(on ? "Done" : "Not now", Look.Kind.QUIET, this::dismiss);
-        ask(over != null ? over : on ? "On" : "Off", f.title, words, null, no, go);
+        ask(over != null ? over : on ? "On" : "Off", f.title, words, null, over != null && mayBeGrey ? new View[] {no, go, info} : new View[] {no, go});
+    }
+
+    /** Some makers stop apps in the background in spite of Android's own answer, each with a switch of its own. */
+    private static String maker() {
+        switch (Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT)) {
+            case "samsung":
+                return "\n\nIf the link still ends after a while: Settings, Battery, Background usage limits, Never sleeping apps. Add AnyPhone.";
+            case "xiaomi": case "redmi": case "poco":
+                return "\n\nXiaomi also needs this: Settings, Apps, Manage apps, AnyPhone. Turn on Autostart, and set Battery saver to No restrictions.";
+            case "oppo": case "realme": case "oneplus":
+                return "\n\nThis phone may also need this: Settings, Apps, AnyPhone, Battery usage. Turn on Allow background activity.";
+            case "vivo": case "iqoo":
+                return "\n\nThis phone may also need this: Settings, Battery, background power consumption. Allow it for AnyPhone.";
+            case "huawei": case "honor":
+                return "\n\nThis phone may also need this: Settings, Battery, App launch. Set AnyPhone to Manage manually and leave all switches on.";
+            default:
+                return "";
+        }
+    }
+
+    private boolean isHidden() {
+        android.app.NotificationChannel c = getSystemService(NotificationManager.class).getNotificationChannel(LinkService.QUIET);
+        return c != null && c.getImportance() == NotificationManager.IMPORTANCE_NONE;
+    }
+
+    /** Only Android's own switch can hide what a running service has to show. */
+    private void explainNotice() {
+        boolean hidden = isHidden();
+        ask(hidden ? "Hidden" : "Shown", "Connection notice", "It goes by itself while no Mac is connected, as long as Notifications and Stay connected are on. AnyPhone works with or without it. While your Mac shows this screen, the phone still says so.\n\n"
+                + "1. Tap Open settings.\n2. Turn " + (hidden ? "on" : "off") + " the switch for Connection.\n3. Come back here.", null,
+                look.button("Not now", Look.Kind.QUIET, this::dismiss), look.button("Open settings", Look.Kind.SOLID, () -> {
+                    dismiss();
+                    open(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, LinkService.QUIET));
+                }));
+    }
+
+    /** What to tap once Android has taken over. */
+    private static String steps(String title) {
+        switch (title) {
+            case "Stay connected":
+                return "\n\n1. Tap Allow here.\n2. Tap Allow again when Android asks." + maker();
+            case "Alerts": case NEARBY:
+                return "\n\n1. Tap Allow here.\n2. Tap Allow again when Android asks.";
+            case "Texts": case "Calls":
+                return "\n\n1. Tap Allow here.\n2. Android may ask more than once. Tap Allow each time.";
+            case "Camera and mic":
+                return "\n\n1. Tap Allow here.\n2. Choose While using the app, for both.";
+            case NOTES:
+                return "\n\n1. Tap Allow here.\n2. If you see a list, tap AnyPhone.\n3. Turn on the switch, then tap Allow.\n4. Come back here.";
+            case CONTROL:
+                return "\n\n1. Tap Allow here.\n2. Find AnyPhone. It may be under Installed apps, Downloaded apps or Installed services.\n3. Tap it, turn on the switch, then tap Allow.\n4. Come back here.";
+            case "Files and photos":
+                return Build.VERSION.SDK_INT >= 30 ? "\n\n1. Tap Allow here.\n2. If you see a list, tap AnyPhone.\n3. Turn on the switch.\n4. Come back here." : "\n\n1. Tap Allow here.\n2. Tap Allow again when Android asks.";
+            case "Silence from the Mac":
+                return "\n\n1. Tap Allow here.\n2. Tap AnyPhone and turn on the switch, then tap Allow.\n3. Come back here.";
+            default:
+                return "";
+        }
     }
 
     private Button described(String label, Feature f, Look.Kind kind, Runnable press) {
@@ -565,6 +645,7 @@ public final class MainActivity extends Activity {
     private void guide() {
         if (!isGuiding) return;
         List<Feature> all = features();
+        if (isFirst) all.removeIf(f -> f.title.equals(CABLE));
         for (int i = 0; i < all.size(); i++) {
             Feature f = all.get(i);
             if (f.on.getAsBoolean() || !asked.add(f.title)) continue;
@@ -574,6 +655,7 @@ public final class MainActivity extends Activity {
         isGuiding = false;
     }
 
+    private static final String GUIDED = "guided", CABLE = "App windows and call sound";
     private static final String NOTES = "Notifications", CONTROL = "Mouse and keyboard", NEARBY = "Connect without Wi-Fi";
 
     private List<Feature> features() {
@@ -610,7 +692,7 @@ public final class MainActivity extends Activity {
         }
         all.add(permissions("Camera and mic", "Use them on the Mac, scan pages", "Use this phone as a camera or microphone, and scan pages into the Mac.",
                 Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO));
-        all.add(new Feature("App windows and call sound", "One setup with your Mac, two minutes",
+        all.add(new Feature(CABLE, "One setup with your Mac, two minutes",
                 "Open apps in windows of their own, talk through the Mac during calls, and show this screen without a question each time. One setup with your Mac, about two minutes.",
                 () -> LinkService.get() != null && LinkService.get().extra.isOn(), this::explainSetup, () -> {
                     LinkService.get().extra.allow(false);
@@ -633,6 +715,8 @@ public final class MainActivity extends Activity {
         l.pages.allow(yes);
         // The address is read through the same service as mouse and keyboard.
         if (yes && TouchService.get() == null) open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        // Nothing of Android's opened, so there is no coming back that would go on.
+        else if (isGuiding) guide();
         draw();
     }
 

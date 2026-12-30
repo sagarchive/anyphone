@@ -30,11 +30,11 @@ cargo test --release --workspace --exclude netlab     # netlab needs Linux
 cargo clippy --release --workspace --exclude netlab --all-targets -- -D warnings
 python3 scripts/wire.py --check
 cargo build --release -p anyphone && scripts/e2e.sh
-android/build.sh 0.5.5 dist/AnyPhone.apk      # ANDROID_HOME, ANDROID_NDK_HOME
-mac/build.sh 0.5.5 dist dist/AnyPhone.apk     # ANYPHONE_ARCHS=arm64 for one architecture
-SELFTEST=1 mac/build.sh 0.5.5 build/test dist/AnyPhone.apk
+android/build.sh 0.5.6 dist/AnyPhone.apk      # ANDROID_HOME, ANDROID_NDK_HOME
+mac/build.sh 0.5.6 dist dist/AnyPhone.apk     # ANYPHONE_ARCHS=arm64 for one architecture
+SELFTEST=1 mac/build.sh 0.5.6 build/test dist/AnyPhone.apk
 build/test/AnyPhone.app/Contents/MacOS/AnyPhone "$PWD/build/shots" "$PWD/mac/Tests/picture.h264"
-scripts/release.sh 0.5.5                      # everything a release needs, in dist/release
+scripts/release.sh 0.5.6                      # everything a release needs, in dist/release
 ```
 
 ## Rules
@@ -80,6 +80,13 @@ scripts/release.sh 0.5.5                      # everything a release needs, in d
   it again, except the clipboard history and half-written messages, which therefore wait for the same phone.
 - **A call survives a restart of the phone's app**: while disconnected by hand it keeps the port and token the Mac
   knows (`Known.door`). A phone that removed the Mac meanwhile cannot tell it; the Mac then says to add it again.
+- **A sleeping Mac does not notice a gap.** Its old connection is simply replaced, so its app never hears of the loss.
+  Whatever the phone tells only once must be cleared or sent again: on every new connection the phone sends
+  `StreamStop` 0 (nothing from before goes on) and then the calls that are really there (`LinkService.greet`).
+- **No notice on the phone while no Mac is connected** (`LinkService.show`): the service then leaves the foreground. Android
+  keeps the app for its notification access, and the battery exemption lets it return. Without either the notice stays.
+- **The notch shows a call** that rings, or that was answered, dialled or fetched on the Mac. One taken on the phone is
+  only in Calls.
 - **A lost phone** is noticed without a heartbeat: 5 s after a network change, or 8 s after something unanswered.
 - **Sound devices are released by the thread that uses them.** Released by another in the middle of a write, they crash.
 - **AirDrop** takes the Mac off Wi-Fi for up to 70 ms twice a second. That is the floor for call delay.

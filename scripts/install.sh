@@ -6,8 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p dist
 apk=${1:-dist/AnyPhone.apk}
-[ -f "$apk" ] || { echo "No phone app at $apk: android/build.sh 0.5.5 dist/AnyPhone.apk" >&2; exit 1; }
-ANYPHONE_ARCHS=$(uname -m) mac/build.sh 0.5.5 dist "$apk"
+[ -f "$apk" ] || { echo "No phone app at $apk: android/build.sh 0.5.6 dist/AnyPhone.apk" >&2; exit 1; }
+ANYPHONE_ARCHS=$(uname -m) mac/build.sh 0.5.6 dist "$apk"
 osascript -e 'tell application "AnyPhone" to quit' >/dev/null 2>&1 || true
 rm -rf /Applications/AnyPhone.app
 cp -R dist/AnyPhone.app /Applications/

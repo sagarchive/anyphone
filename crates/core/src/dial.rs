@@ -221,10 +221,24 @@ pub fn knock_now(peer: &Peer) {
 }
 
 /// Somebody chose Connect here. The only knock that a device disconnected by hand obeys.
-pub fn call(peer: &Peer) {
-    if let Some((addr, token)) = peer.knock_target() {
-        knock_around(addr, &[&token.to_le_bytes()[..], &[CALL]].concat());
+///
+/// `wide`: also at every address around. A device that is disconnected does not tell when it gets a new one.
+pub fn call(peer: &Peer, wide: bool) {
+    let Some((addr, token)) = peer.knock_target() else { return };
+    let what = [&token.to_le_bytes()[..], &[CALL]].concat();
+    knock_around(addr, &what);
+    if wide {
+        for ip in sys::gateway().into_iter().flat_map(neighbours) {
+            let _best_effort = knock(SocketAddr::new(ip, addr.port()), &what);
+        }
     }
+}
+
+// ponytail: the 254 addresses of a home network; a larger one needs the netmask.
+fn neighbours(gateway: IpAddr) -> Vec<IpAddr> {
+    let IpAddr::V4(g) = gateway else { return Vec::new() };
+    let [a, b, c, _] = g.octets();
+    (1..255).map(|d| IpAddr::from([a, b, c, d])).collect()
 }
 
 fn knock_around(addr: SocketAddr, what: &[u8]) {
@@ -309,6 +323,14 @@ mod tests {
         assert_eq!(put_first(&[cafe, home], home), [home, cafe]);
         let many = [home, cafe, "10.0.0.1:1".parse().unwrap(), "10.0.0.2:1".parse().unwrap()];
         assert_eq!(put_first(&many, "10.0.0.3:1".parse().unwrap()).len(), 4);
+    }
+
+    #[test]
+    fn a_call_reaches_the_whole_home_network() {
+        let all = neighbours([192, 168, 1, 1].into());
+        assert_eq!(all.len(), 254);
+        assert!(all.contains(&[192, 168, 1, 109].into()));
+        assert!(neighbours("fe80::1".parse().unwrap()).is_empty());
     }
 
     #[test]

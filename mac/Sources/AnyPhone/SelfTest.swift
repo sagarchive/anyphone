@@ -154,6 +154,23 @@ enum SelfTest {
         try await saveWindow("3-call-app", "Call")
         phone.send(WireCall(id: "0|chat|7|null|10", appName: "Chat", name: "Asha Patel", state: .ended))
         await check("and goes away as well") { model.call == nil }
+        // Taken on the phone: whoever has it in the hand needs nothing in the notch.
+        phone.send(WireCall(id: "phone", appName: "Phone", number: "7700900111", state: .ringing, can: [.answer, .decline, .silence]))
+        await check("it rings here as well") { CallCard.shared.isShown }
+        phone.send(WireCall(id: "phone", appName: "Phone", number: "7700900111", state: .active, sinceMs: 1, can: [.hangUp, .mute, .speakOnMac]))
+        await check("a call taken on the phone leaves the notch") { model.call?.state == .active && !CallCard.shared.isShown }
+        try await save("3-call-on-phone", CallsPage(), 400, 240)
+        phone.send(WireCall(id: "0|chat|7|null|10", appName: "Chat", name: "Asha Patel", state: .ringing, can: [.answer, .decline]))
+        await check("another one rings meanwhile") { model.call?.app == "chat" && CallCard.shared.isShown }
+        phone.send(WireCall(id: "0|chat|7|null|10", appName: "Chat", name: "Asha Patel", state: .missed))
+        await check("and leaves the first one alone") { model.call?.id == "phone" && !CallCard.shared.isShown }
+        model.command(.speakOnMac)
+        await check("fetched to the Mac it is in the notch") { CallCard.shared.isShown }
+        // The Mac slept through the end of the call, and through the loss of the phone.
+        phone.send(WireStreamStop(stream: 0))
+        await check("what ended while the Mac slept is gone") { model.call == nil && !CallCard.shared.isShown }
+        phone.send(WireExtras(running: true, trusted: true, calls: true, panes: true, android: 34, apk: "/data/app/base.apk"))
+        while seen.take(WireCallCommand.self) != nil {}
         checkVoice()
         // Copied here, seen there: words, then a whole screen, during which this thread stays free.
         while seen.take(WireClipArrived.self) != nil {}
@@ -344,6 +361,7 @@ enum SelfTest {
         phone.send(WireCall(id: "phone", appName: "Phone", number: "7700900111", state: .ringing, can: [.answer, .decline, .silence]))
         await check("a call from someone with a long name", seconds: 3) { model.call != nil }
         try await saveWindow("c-call", "Call")
+        model.command(.answer)
         phone.send(WireCall(id: "phone", appName: "Phone", number: "7700900111", state: .active, sinceMs: now - 12_345_000, can: [.hangUp, .mute, .speakOnMac]))
         await check("and it goes on for hours", seconds: 3) { model.call?.state == .active }
         try await saveWindow("c-call-hours", "Call")

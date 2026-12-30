@@ -25,6 +25,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
@@ -39,7 +40,7 @@ import java.util.TreeMap;
 /** Keeps the engine running and passes messages between it and the parts that know Android. */
 public final class LinkService extends Service implements Engine.Listener, VideoEncoder.Out {
     static final String TAG = "AnyPhone";
-    static final String QUIET = "link", ALERTS = "alerts", PAGES = "pages";
+    static final String QUIET = "link", ALERTS = "alerts", PAGES = "pages", WATCHED = "watched";
     private static final int ID = 1;
     private static volatile LinkService running;
 
@@ -93,6 +94,10 @@ public final class LinkService extends Service implements Engine.Listener, Video
                 new NotificationChannel(ALERTS, "From your Mac", NotificationManager.IMPORTANCE_HIGH));
         nm.createNotificationChannel(
                 new NotificationChannel(PAGES, "Web pages open on your Mac", NotificationManager.IMPORTANCE_LOW));
+        // Of its own, so that it is still said where the notice about the connection is hidden.
+        nm.createNotificationChannel(
+                new NotificationChannel(WATCHED, "Your Mac shows this screen", NotificationManager.IMPORTANCE_LOW));
+        isStarting = true;
         show(0);
         HandlerThread t = new HandlerThread("work");
         t.start();
@@ -150,6 +155,7 @@ public final class LinkService extends Service implements Engine.Listener, Video
     };
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
+        isStarting = true;
         show(0);
         if (i != null && DISCONNECT.equals(i.getAction())) partAll();
         if (i != null && CONNECT.equals(i.getAction()) && parted() >= 0) part(parted(), false);
@@ -188,12 +194,14 @@ public final class LinkService extends Service implements Engine.Listener, Video
     /** {@code extra}: further foreground types, needed while the camera, microphone or screen is live. */
     void show(int extra) {
         Wire.Device on = connected();
+        boolean hide = on == null && (extra | live) == 0 && !isWatched && livesWithoutNotice();
+        if (hide && isBare && !isStarting) return;
         int parted = parted();
         String mac;
         synchronized (devices) {
             mac = devices.isEmpty() ? null : devices.values().iterator().next().name;
         }
-        Notification.Builder n = new Notification.Builder(this, QUIET)
+        Notification.Builder n = new Notification.Builder(this, isWatched ? WATCHED : QUIET)
                 .setSmallIcon(R.drawable.ic_link)
                 .setContentTitle(on == null ? parted >= 0 ? "Disconnected from " + name(parted) : mac == null ? "No Mac added yet" : "Waiting for " + mac : isWatched ? on.name + " shows this screen"
                         : "Connected to " + on.name)
@@ -202,7 +210,27 @@ public final class LinkService extends Service implements Engine.Listener, Video
                 .setOngoing(true);
         if (on != null) n.addAction(choice("Disconnect", DISCONNECT));
         else if (parted >= 0) n.addAction(choice("Connect", CONNECT));
-        startForeground(ID, n.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | extra | live);
+        try {
+            startForeground(ID, n.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | extra | live);
+        } catch (IllegalStateException refused) {
+            // Android 12 and later, once the battery exemption is gone: the next opening of the app brings it back.
+            Log.w(TAG, "notice", refused);
+        }
+        // After the call above, which Android demands of every start.
+        if (hide) stopForeground(STOP_FOREGROUND_REMOVE);
+        isBare = hide;
+        isStarting = false;
+    }
+
+    /** Runs without the notice; Android has just started it and wants to see one. */
+    private boolean isBare, isStarting;
+
+    /**
+     * Android keeps the app running for its access to notifications, and lets it return to the foreground because it is
+     * exempt from saving battery. Without either, the notice is what keeps the phone findable.
+     */
+    private boolean livesWithoutNotice() {
+        return NotifyService.get() != null && getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
     }
 
     private int live;
@@ -406,6 +434,12 @@ public final class LinkService extends Service implements Engine.Listener, Video
                 check = joining = problem = null;
             }
             if (now) {
+                if (before == null || before.link != Wire.LinkState.Connected) {
+                    // A Mac that slept did not notice the gap and still shows what went on before it.
+                    Wire.StreamStop all = new Wire.StreamStop();
+                    all.stream = 0;
+                    local(number, all);
+                }
                 work.post(this::greet);
                 finder.restart();
             } else if (before != null && before.link == Wire.LinkState.Connected) {
@@ -448,6 +482,7 @@ public final class LinkService extends Service implements Engine.Listener, Video
     private void greet() {
         status.send();
         extra.tell();
+        calls.send();
         nearby.tell();
         sent = null;
         sendScreen();
@@ -524,7 +559,7 @@ public final class LinkService extends Service implements Engine.Listener, Video
         if (m.stream == 0) m.stream = Mirror.VIDEO;
         if (extra.carriesScreens()) {
             // The helper needs no answer from the user, so one given before is handed back.
-            main.post(mirror::end);
+            main.post(mirror::stop);
             extra.pass(m);
         } else if (m.stream == Mirror.VIDEO) {
             main.post(() -> mirror.ask(m));

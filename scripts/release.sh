@@ -4,7 +4,7 @@
 # ANYPHONE_KEYSTORE and ANYPHONE_KEYSTORE_PASSWORD name the permanent phone key, ANYPHONE_IDENTITY the
 # Apple certificate. ANYPHONE_TEST=1 allows a build without the permanent key, marked as a test.
 set -euo pipefail
-version=${1:?version, such as 0.5.5}
+version=${1:?version, such as 0.5.6}
 cd "$(dirname "$0")/.."
 # The names stay the same in every release: the website and the README lead to the newest one by them.
 name=AnyPhone

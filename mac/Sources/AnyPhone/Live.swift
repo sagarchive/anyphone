@@ -447,8 +447,21 @@ final class LiveView: NSView {
     override func mouseDown(with e: NSEvent) {
         // A point of leeway: the picture is seldom whole points wide.
         pressed = area.insetBy(dx: -1, dy: -1).contains(convert(e.locationInWindow, from: nil))
+        if pressed && stream == 1 && isRefused { return explain() }
         if pressed { pointer(e, .down) }
     }
+    /// The picture comes, but Android lets nothing be pressed.
+    private var isRefused: Bool { Model.shared.beside.screen?.usable == false && Model.shared.extras?.running != true }
+
+    private func explain() {
+        pressed = false
+        guard let window, window.attachedSheet == nil else { return }
+        let a = NSAlert()
+        a.messageText = "Allow the mouse and keyboard on your phone"
+        a.informativeText = "Android has this switched off, so the phone only shows its screen.\n\n1. On the phone, open AnyPhone and tap Mouse and keyboard, then Allow.\n2. Find AnyPhone. It may be under Installed apps, Downloaded apps or Installed services.\n3. Tap it, turn on the switch, then tap Allow."
+        a.beginSheetModal(for: window)
+    }
+
     override func mouseDragged(with e: NSEvent) { if pressed { pointer(e, .move) } }
     override func mouseUp(with e: NSEvent) { if pressed { pointer(e, .up) }; pressed = false }
     override func rightMouseDown(with e: NSEvent) { if isUsable { Keys.press(0xF001, stream: stream) } }

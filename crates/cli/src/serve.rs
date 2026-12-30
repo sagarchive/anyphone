@@ -503,8 +503,12 @@ impl Engine {
             // This side cannot dial. It asks the phone to, which obeys only this kind of knock.
             me.with_device(number, |d| me.show(d, LinkState::Connecting));
             let end = Instant::now() + CALLING;
-            while peer.link() != Link::Up && Instant::now() < end {
-                call(&peer);
+            for tries in 0.. {
+                if peer.link() == Link::Up || Instant::now() >= end {
+                    break;
+                }
+                // Around only after no answer: a second knock that comes late would undo a Disconnect.
+                call(&peer, tries % 5 == 1);
                 peer.wait_up(Duration::from_millis(400));
             }
             if peer.link() != Link::Up {

@@ -945,6 +945,7 @@ struct WireMirrorStart: WireRecord, Equatable, Sendable {
     }
 }
 
+/// 0 from the phone: the link was down there, and nothing from before it goes on.
 struct WireStreamStop: WireRecord, Equatable, Sendable {
     static let kind: UInt8 = 82
     var stream: UInt32 = 0

@@ -81,7 +81,8 @@ pub fn answer(request: &[u8]) -> Option<Vec<u8>> {
             .filter(|(n, _)| {
                 wanted.iter().any(|(_, w)| match w.len() {
                     2 => u16::from_be_bytes([w[0], w[1]]) == *n,
-                    4 => (u16::from_be_bytes([w[0], w[1]])..=u16::from_be_bytes([w[2], w[3]])).contains(n),
+                    4 => (u16::from_be_bytes([w[0], w[1]])..=u16::from_be_bytes([w[2], w[3]]))
+                        .contains(n),
                     _ => false,
                 })
             })
@@ -93,7 +94,10 @@ pub fn answer(request: &[u8]) -> Option<Vec<u8>> {
     match kind {
         0x02 => {
             let (_, wanted, _) = element(body)?;
-            reply(0x03, if known(wanted) { vec![0, 1, 0, 1, 0, 1, 0, 0, 0] } else { vec![0, 0, 0, 0, 0] })
+            reply(
+                0x03,
+                if known(wanted) { vec![0, 1, 0, 1, 0, 1, 0, 0, 0] } else { vec![0, 0, 0, 0, 0] },
+            )
         }
         0x04 => {
             let (_, ids, _) = element(body.get(6..)?)?;

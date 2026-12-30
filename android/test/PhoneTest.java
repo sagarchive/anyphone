@@ -906,6 +906,18 @@ public class PhoneTest implements Engine.Listener {
             paired = true;
         });
         if (!paired) return;
+        feature("asks for what it needs right after pairing", () -> {
+            long end = System.currentTimeMillis() + 15_000;
+            while (!screen().contains("Tap Allow here") && System.currentTimeMillis() < end) Thread.sleep(300);
+            shot("2-guide");
+            if (!screen().contains("Stay connected") || !screen().contains("1 of ")) throw new AssertionError("no question by itself");
+            tap("Skip", 10);
+            Thread.sleep(800);
+            if (!screen().contains("2 of ")) throw new AssertionError("no second question");
+        });
+        // Whatever is still asked would cover what is tested.
+        shell("input keyevent KEYCODE_BACK");
+        Thread.sleep(600);
 
         for (String p : "POST_NOTIFICATIONS READ_SMS SEND_SMS READ_CONTACTS READ_PHONE_STATE READ_CALL_LOG ANSWER_PHONE_CALLS CALL_PHONE CAMERA RECORD_AUDIO".split(" ")) {
             shell("pm grant " + APP + " android.permission." + p);
@@ -1064,6 +1076,25 @@ public class PhoneTest implements Engine.Listener {
             send(with(new Wire.CallCommand(), k -> { k.id = c.id; k.act = Wire.CallAct.HangUp; }));
             await(Wire.Call.class, 20, x -> x.state == Wire.CallState.Ended);
             await(Wire.CallLog.class, 20, l -> l.entries.stream().anyMatch(e -> e.number.contains("5550199")));
+        });
+        feature("a call that ends while the Mac is out of reach", () -> {
+            Thread.sleep(1500);
+            adb("emu", "gsm", "call", "5550155");
+            Wire.Call c = await(Wire.Call.class, 20, x -> x.state == Wire.CallState.Ringing && x.number.contains("5550155"));
+            shell("input keyevent KEYCODE_CALL");
+            await(Wire.Call.class, 20, x -> x.state == Wire.CallState.Active);
+            in.clear();
+            shell("svc wifi disable; svc data disable");
+            // The phone needs a while to give the connection up.
+            Thread.sleep(15000);
+            adb("emu", "gsm", "cancel", "5550155");
+            Thread.sleep(2000);
+            shell("svc wifi enable; svc data enable");
+            await(Wire.StreamStop.class, 60, s -> s.stream == 0);
+            await(Wire.Call.class, 10, x -> x.id.equals(c.id) && x.state == Wire.CallState.Ended);
+            // A Mac that shows it nevertheless gets an answer to its button.
+            send(with(new Wire.CallCommand(), k -> { k.id = c.id; k.act = Wire.CallAct.HangUp; }));
+            await(Wire.Call.class, 10, x -> x.id.equals(c.id) && x.state == Wire.CallState.Ended);
         });
         feature("declining a call with a text", () -> {
             Thread.sleep(1500);
@@ -1241,13 +1272,12 @@ public class PhoneTest implements Engine.Listener {
             send(with(new Wire.StreamStop(), s -> s.stream = 1));
             await(Wire.StreamStop.class, 10, s -> s.stream == 1);
         });
-        feature("mirroring again without a second question", () -> {
-            long t = System.nanoTime();
-            send(with(new Wire.MirrorStart(), m -> { m.width = 1280; m.height = 1280; m.fps = 60; }));
-            await(int[].class, 5, u -> u[0] == 1 && u[1] == Engine.KEY && u[2] > 1000);
-            System.out.println("  picture after " + (System.nanoTime() - t) / 1_000_000 + " ms");
-            send(with(new Wire.StreamStop(), s -> s.stream = 1));
-            await(Wire.StreamStop.class, 10, s -> s.stream == 1);
+        feature("Android's sharing sign ends with the window", () -> {
+            long end = System.currentTimeMillis() + 5_000;
+            while (shell("dumpsys media_projection").contains(APP)) {
+                if (System.currentTimeMillis() > end) throw new AssertionError("still shared: " + shell("dumpsys media_projection"));
+                Thread.sleep(200);
+            }
         });
         feature("phone as camera", () -> {
             send(with(new Wire.CameraStart(), c -> { c.width = 1280; c.height = 720; c.fps = 30; }));
@@ -1327,6 +1357,34 @@ public class PhoneTest implements Engine.Listener {
             mac.send(0, with(new Wire.Part(), p -> p.on = true));
             tap("Connect", 10);
             await(Wire.Device.class, 10, d -> d.link == Wire.LinkState.Connected);
+        });
+        feature("no notice while no Mac is connected", () -> {
+            String notice = "dumpsys notification --noredact | grep -c 'NotificationRecord.*pkg=" + APP + ".* id=1 '";
+            if (shell(notice).trim().equals("0")) throw new AssertionError("no notice while connected");
+            String pid = shell("pidof " + APP).trim();
+            shell("input keyevent HOME");
+            shell("svc wifi disable; svc data disable");
+            Thread.sleep(15_000);
+            if (!shell(notice).trim().equals("0")) throw new AssertionError("the notice is still there");
+            shell("input keyevent SLEEP");
+            // Android ends idle services a minute after an app has left the screen.
+            Thread.sleep(100_000);
+            if (!shell("pidof " + APP).trim().equals(pid)) throw new AssertionError("Android ended the app");
+            in.clear();
+            // An emulated phone cannot be called from the Mac, but comes back by itself.
+            shell("svc wifi enable; svc data enable");
+            await(Wire.StreamStop.class, 60, x -> x.stream == 0);
+            Thread.sleep(3000);
+            if (shell(notice).trim().equals("0")) throw new AssertionError("the notice did not come back");
+            if (!shell("dumpsys activity services " + APP + "/.LinkService").contains("isForeground=true")) throw new AssertionError("not in the foreground");
+            shell("input keyevent WAKEUP; wm dismiss-keyguard");
+            // Android gives a service that returned from the background less, unless something else speaks for the app.
+            send(with(new Wire.CameraStart(), c -> { c.width = 1280; c.height = 720; c.fps = 30; }));
+            await(int[].class, 20, u -> u[0] == 3 && u[1] == Engine.KEY);
+            send(with(new Wire.StreamStop(), x -> x.stream = 3));
+            send(new Wire.MicStart());
+            await(int[].class, 20, u -> u[0] == 4 && u[1] == Engine.SOUND);
+            send(with(new Wire.StreamStop(), x -> x.stream = 4));
         });
         feature("reconnecting after the phone's Wi-Fi drops", () -> {
             shell("svc wifi disable; svc data disable");

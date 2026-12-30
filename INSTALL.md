@@ -17,11 +17,11 @@ Install the Mac app first. It brings the phone app with it.
 3. On the page that opens, download AnyPhone and allow your browser to install it. You can also install
    [AnyPhone.apk](https://github.com/sagarchive/anyphone/releases/latest/download/AnyPhone.apk) yourself.
 4. Go back to the page, tap **Pair**, compare the six digits and choose **Allow** on the Mac.
-5. In the phone app tap **Start** and choose what the Mac may use.
+5. The phone app now asks for each permission, with the steps. Skip what you do not want.
 6. Turn Auto Blocker on again.
 
-If a switch is grey in Android's settings: **Settings, Apps, AnyPhone**, the menu at the top right, **Allow
-restricted settings**.
+If a switch is grey in Android's settings: **Settings, Apps, AnyPhone**, then **Allow restricted
+settings**, behind the menu at the top right or at the end of the page.
 
 ## Optional: talk through the Mac, app windows, locked screen
 
@@ -86,6 +86,6 @@ AnyPhone from Applications to the Trash, and uninstall it on the phone like any 
 | | |
 |---|---|
 | They do not find each other | Same Wi-Fi, no guest network, no VPN. Mac: Privacy & Security, Local Network, AnyPhone on |
-| The link ends after a while | Phone: turn on *Stay connected*. Samsung: Battery, Background usage limits, *Never sleeping apps* |
+| The link ends after a while | Phone: turn on *Stay connected*. Samsung: Battery, Background usage limits, *Never sleeping apps*. Xiaomi: *Autostart*. Oppo, OnePlus, realme: *Allow background activity*. The app shows the way for each |
 | No notifications on the Mac | System Settings, Notifications, AnyPhone, *Allow notifications* |
 | Android refuses the update | The versions were signed differently. Uninstall the old one, install the new one, and pair again |

@@ -115,6 +115,10 @@ final class Model {
     @ObservationIgnored private let live = LiveRouter()
     /// Answered or dialled on this Mac, so this is where the user wants to talk.
     @ObservationIgnored private var wantsToSpeakHere = false
+    /// A call from an app may ring during a call on the phone.
+    @ObservationIgnored private var ongoing: [WireCall] = []
+    /// Calls answered, dialled or fetched here. Others leave the notch once somebody talks.
+    @ObservationIgnored private var callsOfThisMac: Set<String> = []
     /// The streams with a window open; what the tiles show.
     private(set) var shown: Set<UInt32> = []
     private(set) var appWindows: [UInt32: LiveWindow] = [:]
@@ -274,6 +278,10 @@ final class Model {
 
     private func streamStopped(_ stream: UInt32) {
         switch stream {
+        // The phone lost this Mac for a while, which a sleeping Mac does not notice.
+        case 0:
+            dropped()
+            widgets.connected()
         case 4: listening = false
         case SecondDisplay.stream: second.phoneStopped()
         default: window(for: stream)?.phoneStopped()
@@ -418,7 +426,7 @@ final class Model {
         isRinging = false
         extras = nil
         stopSpeaking()
-        call = nil
+        (call, ongoing) = (nil, [])
         CallCard.shared.show(nil)
     }
 
@@ -511,12 +519,18 @@ final class Model {
     // MARK: - Calls
 
     private func update(_ c: WireCall) {
-        let over = c.state == .ended || c.state == .missed, isNew = call?.id != c.id || call?.state != c.state
-        call = over ? nil : c
+        let over = c.state == .ended || c.state == .missed, at = ongoing.firstIndex { $0.id == c.id }
+        let isNew = at.map { ongoing[$0].state != c.state } ?? true
+        if over { ongoing.removeAll { $0.id == c.id } } else if let at { ongoing[at] = c } else { ongoing.append(c) }
+        call = ongoing.last { $0.state == .ringing } ?? ongoing.last
+        if over || c.state == .ringing && isNew { callsOfThisMac.remove(c.id) }
         if over {
-            wantsToSpeakHere = false
-            stopSpeaking()
-            headset.want(.nothing)
+            // Only the phone's own calls are ever spoken here.
+            if c.id == "phone" {
+                wantsToSpeakHere = false
+                stopSpeaking()
+                headset.want(.nothing)
+            }
         } else if usesHeadset {
             if c.state == .ringing, isNew, speaksHere { headset.want(.near) }
             if wantsToSpeakHere, c.state == .dialing || c.state == .active {
@@ -528,12 +542,21 @@ final class Model {
             wantsToSpeakHere = false
             command(.speakOnMac)
         }
-        CallCard.shared.show(call)
+        showCall()
         if c.state == .missed { Notifier.shared.missed(c) }
+    }
+
+    /// Who talks on the phone has it in the hand, and needs nothing in the notch.
+    private func showCall() {
+        CallCard.shared.show(call.flatMap { $0.state != .active || speakingHere || callsOfThisMac.contains($0.id) ? $0 : nil })
     }
 
     func command(_ act: WireCallAct, declineText: String? = nil) {
         guard let call else { return }
+        if act == .answer || act == .speakOnMac {
+            callsOfThisMac.insert(call.id)
+            showCall()
+        }
         if usesHeadset {
             switch act {
             case .answer where speaksHere:
@@ -556,6 +579,7 @@ final class Model {
     }
 
     /// The one-time setup carries the voices with less delay, so it comes first where it is there.
+    func canSpeakHere(_ c: WireCall) -> Bool { c.can.contains(.speakOnMac) || usesHeadset && c.state == .active && !speakingHere }
     var usesHeadset: Bool { extras?.calls != true && headset.canTalk }
 
     private func talkThroughHeadset(answering: Bool = false) {
@@ -579,6 +603,7 @@ final class Model {
 
     func dial(_ number: String) {
         wantsToSpeakHere = speaksHere
+        callsOfThisMac.insert("phone")
         send(WireDial(number: number))
     }
 

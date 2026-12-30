@@ -82,6 +82,20 @@ final class Calls extends BroadcastReceiver {
         link.tell(phone);
     }
 
+    /** For a Mac that has just connected. It may have slept while a call began or ended. */
+    void send() {
+        if (phone == null) over(PHONE);
+        else link.tell(phone);
+        if (other != null) link.tell(other);
+    }
+
+    private void over(String id) {
+        Wire.Call c = new Wire.Call();
+        c.id = id;
+        c.state = Wire.CallState.Ended;
+        link.tell(c);
+    }
+
     private void answered() {
         if (phone.state != Wire.CallState.Active) phone.sinceMs = System.currentTimeMillis();
         phone.state = Wire.CallState.Active;
@@ -171,10 +185,12 @@ final class Calls extends BroadcastReceiver {
         if (!PHONE.equals(c.id)) {
             // Other apps keep their sound to themselves.
             if (c.act == Wire.CallAct.SpeakOnMac || c.act == Wire.CallAct.SpeakOnPhone) return;
-            NotifyService.press(c.id, c.act == Wire.CallAct.Answer ? ANSWER
-                    : c.act == Wire.CallAct.Decline ? DECLINE : HANG_UP);
+            if (!NotifyService.press(c.id, c.act == Wire.CallAct.Answer ? ANSWER
+                    : c.act == Wire.CallAct.Decline ? DECLINE : HANG_UP)) over(c.id);
             return;
         }
+        // Whatever button it was: the Mac shows a call that is over.
+        if (phone == null) over(PHONE);
         switch (c.act) {
             case Answer:
                 telecom.acceptRingingCall();

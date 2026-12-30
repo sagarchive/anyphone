@@ -83,7 +83,10 @@ fn main() -> std::io::Result<()> {
         while last.elapsed() > Duration::from_millis(10) {
             last += Duration::from_millis(10);
             let pcm: Vec<i16> = (0..480)
-                .map(|i| (((t + i) as f32 * 440.0 * std::f32::consts::TAU / 48000.0).sin() * 8000.0) as i16)
+                .map(|i| {
+                    (((t + i) as f32 * 440.0 * std::f32::consts::TAU / 48000.0).sin() * 8000.0)
+                        as i16
+                })
                 .collect();
             t += 480;
             host.say_sound(&pcm);
@@ -92,14 +95,19 @@ fn main() -> std::io::Result<()> {
             match n {
                 News::Radio(k, p) => {
                     if shows && k != VOICE {
-                        println!("{:7} > {k} {:02x?}", start.elapsed().as_millis(), &p[..p.len().min(40)]);
+                        println!(
+                            "{:7} > {k} {:02x?}",
+                            start.elapsed().as_millis(),
+                            &p[..p.len().min(40)]
+                        );
                     }
                     debug_assert!(matches!(k, COMMAND | DATA | VOICE));
                     radio.write_all(&[&[k][..], &p].concat())?;
                 }
                 News::Sound(s) => {
                     heard += s.len();
-                    loud = loud.max(s.iter().map(|v| u32::from(v.unsigned_abs())).max().unwrap_or(0));
+                    loud =
+                        loud.max(s.iter().map(|v| u32::from(v.unsigned_abs())).max().unwrap_or(0));
                     if heard >= 16000 {
                         println!("{:7} heard a second, peak {loud}", start.elapsed().as_millis());
                         (heard, loud) = (0, 0);

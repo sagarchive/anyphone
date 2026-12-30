@@ -268,7 +268,13 @@ impl Host {
         } else if self.talk.is_ready && self.voice_asked.is_none() && self.voice.is_none() {
             self.voice_asked = Some(now);
             // Answering from the headset is what makes the phone send the voices to it.
-            let ask = if self.answer { "ATA" } else if self.talk.can_choose { "AT+BCC" } else { "" };
+            let ask = if self.answer {
+                "ATA"
+            } else if self.talk.can_choose {
+                "AT+BCC"
+            } else {
+                ""
+            };
             if ask.is_empty() {
                 self.open_voice();
             } else {
@@ -436,8 +442,12 @@ impl Host {
                     self.command(0x0434, &p);
                 }
             }
-            0x33 => self.news.push(News::Compare(u32::from_le_bytes(e.get(6..10)?.try_into().ok()?))),
-            0x36 if e[0] != 0 => self.news.push(News::Problem("The phone and this Mac could not be paired.".into())),
+            0x33 => {
+                self.news.push(News::Compare(u32::from_le_bytes(e.get(6..10)?.try_into().ok()?)))
+            }
+            0x36 if e[0] != 0 => {
+                self.news.push(News::Problem("The phone and this Mac could not be paired.".into()))
+            }
             0x2c => {
                 if e[0] != 0 {
                     self.voice_asked = Some(now);
@@ -468,7 +478,10 @@ impl Host {
     fn on_done(&mut self, code: u16, r: &[u8]) {
         match code {
             // Realtek's RTL8761BU, inside most sticks sold today, starts with little more than a loader.
-            0x1001 if r.get(1..9).is_some_and(|v| v[1..3] == [0x0b, 0] && v[4..] == [0x5d, 0, 0x61, 0x87]) => {
+            0x1001
+                if r.get(1..9)
+                    .is_some_and(|v| v[1..3] == [0x0b, 0] && v[4..] == [0x5d, 0, 0x61, 0x87]) =>
+            {
                 self.command(0xfc6d, &[]);
             }
             0x1001 => self.set_up(),
@@ -507,7 +520,9 @@ impl Host {
         if self.want > Want::Nothing && why != 0 {
             self.failures += 1;
             if self.failures == 2 {
-                self.news.push(News::Problem("The phone is out of reach of Bluetooth, or Bluetooth is off there.".into()));
+                self.news.push(News::Problem(
+                    "The phone is out of reach of Bluetooth, or Bluetooth is off there.".into(),
+                ));
             }
         }
         self.retry = Some(now + Duration::from_millis(500));
@@ -552,7 +567,8 @@ impl Host {
             l.port = sdp::channel(&std::mem::take(&mut l.found));
             if l.port.is_none() {
                 self.want = Want::Near;
-                self.news.push(News::Problem("This phone does not offer its calls to headsets.".into()));
+                self.news
+                    .push(News::Problem("This phone does not offer its calls to headsets.".into()));
             }
             self.close_channel(channel);
         } else {
@@ -577,7 +593,9 @@ impl Host {
     // ---- channels ----
 
     fn send(&mut self, ours: u16, body: &[u8]) {
-        if let Some(theirs) = self.link.as_ref().and_then(|l| l.channels.get(&ours)).map(|c| c.theirs) {
+        if let Some(theirs) =
+            self.link.as_ref().and_then(|l| l.channels.get(&ours)).map(|c| c.theirs)
+        {
             self.packet(theirs, body);
         }
     }
@@ -587,7 +605,9 @@ impl Host {
         let whole = [&(body.len() as u16).to_le_bytes()[..], &channel.to_le_bytes(), body].concat();
         for (i, part) in whole.chunks(self.size).enumerate() {
             let head = l.handle | if i == 0 { 0 } else { 1 << 12 };
-            self.data.push_back([&head.to_le_bytes()[..], &(part.len() as u16).to_le_bytes(), part].concat());
+            self.data.push_back(
+                [&head.to_le_bytes()[..], &(part.len() as u16).to_le_bytes(), part].concat(),
+            );
         }
         self.flush();
     }
@@ -614,13 +634,19 @@ impl Host {
     }
 
     fn close_channel(&mut self, ours: u16) {
-        let Some(theirs) = self.link.as_ref().and_then(|l| l.channels.get(&ours)).map(|c| c.theirs) else { return };
+        let Some(theirs) = self.link.as_ref().and_then(|l| l.channels.get(&ours)).map(|c| c.theirs)
+        else {
+            return;
+        };
         let (t, o) = (theirs.to_le_bytes(), ours.to_le_bytes());
         self.signal(6, ours as u8, &[t[0], t[1], o[0], o[1]]);
     }
 
     fn configure(&mut self, ours: u16) {
-        let Some(theirs) = self.link.as_ref().and_then(|l| l.channels.get(&ours)).map(|c| c.theirs) else { return };
+        let Some(theirs) = self.link.as_ref().and_then(|l| l.channels.get(&ours)).map(|c| c.theirs)
+        else {
+            return;
+        };
         let (t, m) = (theirs.to_le_bytes(), 1017u16.to_le_bytes());
         self.signal(4, ours as u8, &[t[0], t[1], 0, 0, 1, 2, m[0], m[1]]);
     }
@@ -639,7 +665,11 @@ impl Host {
                     }
                 }
                 let (o, t) = (if is_known { ours } else { 0 }.to_le_bytes(), theirs.to_le_bytes());
-                self.signal(3, id, &[o[0], o[1], t[0], t[1], if is_known { 0 } else { 2 }, 0, 0, 0]);
+                self.signal(
+                    3,
+                    id,
+                    &[o[0], o[1], t[0], t[1], if is_known { 0 } else { 2 }, 0, 0, 0],
+                );
                 if is_known {
                     self.configure(ours);
                 }
@@ -737,7 +767,9 @@ impl Host {
     }
 
     fn serial_out(&mut self) {
-        let Some((channel, session)) = self.link.as_mut().and_then(|l| l.serial.as_mut()) else { return };
+        let Some((channel, session)) = self.link.as_mut().and_then(|l| l.serial.as_mut()) else {
+            return;
+        };
         let (channel, frames) = (*channel, std::mem::take(&mut session.out));
         for f in frames {
             self.send(channel, &f);
@@ -959,7 +991,11 @@ mod tests {
         let mut h = in_a_call(false);
         let pcm: Vec<u8> = tone(30).iter().flat_map(|s| s.to_le_bytes()).collect();
         let (back, heard) = exchange(&mut h, &pcm);
-        assert_eq!((back, heard.len()), (vec![0; 60], 60), "nothing said yet: silence of the same length");
+        assert_eq!(
+            (back, heard.len()),
+            (vec![0; 60], 60),
+            "nothing said yet: silence of the same length"
+        );
         for _ in 0..2 {
             h.say_sound(&tone(480));
             assert!(exchange(&mut h, &pcm).0.iter().any(|b| *b != 0));
@@ -979,9 +1015,19 @@ mod tests {
             let (back, _) = exchange(&mut mac, &[0; 60]);
             assert_eq!(back.len(), 60);
             // Two lost, one cut short.
-            let part = if i == 20 || i == 21 { continue } else if i == 30 { &back[..41] } else { &back[..] };
+            let part = if i == 20 || i == 21 {
+                continue;
+            } else if i == 30 {
+                &back[..41]
+            } else {
+                &back[..]
+            };
             let (_, heard) = exchange(&mut phone, part);
-            if i < 20 { voice.extend(heard) } else if i > 40 { late.extend(heard) }
+            if i < 20 {
+                voice.extend(heard)
+            } else if i > 40 {
+                late.extend(heard)
+            }
         }
         assert!(peak(&voice) > 4000 && peak(&late) > 4000, "{} {}", peak(&voice), peak(&late));
         assert!(late.len() >= 18 * msbc::SAMPLES);

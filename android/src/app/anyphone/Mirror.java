@@ -48,18 +48,8 @@ final class Mirror extends MediaProjection.Callback implements DisplayManager.Di
     void ask(Wire.MirrorStart m) {
         wanted = m;
         if (projection != null) {
-            try {
-                if (encoder == null) {
-                    startEncoder();
-                    if (wanted.sound) startSound();
-                } else {
-                    describe();
-                    encoder.keyPicture(false);
-                }
-            } catch (IOException | RuntimeException e) {
-                Log.w(LinkService.TAG, "mirror", e);
-                end();
-            }
+            describe();
+            encoder.keyPicture(false);
             return;
         }
         link.ask(new Intent(link, LiveActivity.class).putExtra(LiveActivity.WHAT, LiveActivity.SCREEN),
@@ -78,7 +68,7 @@ final class Mirror extends MediaProjection.Callback implements DisplayManager.Di
             if (wanted.sound) startSound();
         } catch (IOException | RuntimeException e) {
             Log.w(LinkService.TAG, "mirror", e);
-            end();
+            stop();
         }
     }
 
@@ -124,7 +114,7 @@ final class Mirror extends MediaProjection.Callback implements DisplayManager.Di
             startEncoder();
         } catch (IOException e) {
             Log.w(LinkService.TAG, "turned", e);
-            end();
+            stop();
         }
     }
 
@@ -152,24 +142,23 @@ final class Mirror extends MediaProjection.Callback implements DisplayManager.Di
 
     /** Stopped from Android's side: the status bar button, or the screen lock. */
     @Override public void onStop() {
-        end();
+        stop();
     }
 
-    /** The Mac closed its window. Nothing is recorded any more; only the user's answer is kept. */
+    /**
+     * The Mac closed its window, or is gone. The user's answer goes with it: as long as it is kept, Android says
+     * that the screen is shared.
+     */
     void stop() {
         sound = false;
-        if (encoder == null) return;
         if (display != null) display.setSurface(null);
-        encoder.stop();
-        encoder = null;
-        Wire.StreamStop s = new Wire.StreamStop();
-        s.stream = VIDEO;
-        link.tell(s);
-    }
-
-    /** Gives the user's answer back as well. */
-    void end() {
-        stop();
+        if (encoder != null) {
+            encoder.stop();
+            encoder = null;
+            Wire.StreamStop s = new Wire.StreamStop();
+            s.stream = VIDEO;
+            link.tell(s);
+        }
         MediaProjection p = projection;
         if (p == null) return;
         projection = null;

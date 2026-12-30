@@ -45,7 +45,16 @@ impl Session {
     }
 
     pub fn accept() -> Self {
-        Session { first: false, line: None, mtu: 127, credit: 0, owed: 0, is_open: false, waiting: Vec::new(), out: Vec::new() }
+        Session {
+            first: false,
+            line: None,
+            mtu: 127,
+            credit: 0,
+            owed: 0,
+            is_open: false,
+            waiting: Vec::new(),
+            out: Vec::new(),
+        }
     }
 
     fn frame(&mut self, line: u8, control: u8, is_command: bool, body: &[u8]) {
@@ -195,8 +204,11 @@ mod tests {
             }
         }
         assert_eq!(at_a, [Event::Open, Event::Text(b"OK".to_vec())]);
-        let text: Vec<u8> =
-            at_b.iter().filter_map(|e| if let Event::Text(t) = e { Some(t.clone()) } else { None }).flatten().collect();
+        let text: Vec<u8> = at_b
+            .iter()
+            .filter_map(|e| if let Event::Text(t) = e { Some(t.clone()) } else { None })
+            .flatten()
+            .collect();
         assert_eq!(text, [&b"AT\r"[..], &long].concat());
         a.close();
         assert!(a.out.iter().any(|f| b.take(f) == Some(Event::Closed)));

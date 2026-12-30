@@ -1346,8 +1346,9 @@ public class PhoneTest implements Engine.Listener {
             shot("20-disconnected");
             tap("Add a Mac", 10);
             tap("Enter code", 10);
-            // The first closes the keyboard, where there is one.
-            shell("input keyevent BACK; sleep 1");
+            // The first closes the keyboard, where there is one. A slow phone needs a while to show the page before.
+            shell("input keyevent BACK");
+            for (int i = 0; i < 5 && !screen().contains("Scan code"); i++) Thread.sleep(1000);
             if (!screen().contains("Scan code")) shell("input keyevent BACK");
             tap("Scan code", 10);
             shell("sleep 1; input keyevent BACK; sleep 1");
@@ -1360,7 +1361,10 @@ public class PhoneTest implements Engine.Listener {
         });
         feature("no notice while no Mac is connected", () -> {
             String notice = "dumpsys notification --noredact | grep -c 'NotificationRecord.*pkg=" + APP + ".* id=1 '";
-            if (shell(notice).trim().equals("0")) throw new AssertionError("no notice while connected");
+            for (int i = 0; shell(notice).trim().equals("0"); i++) {
+                if (i == 20) throw new AssertionError("no notice while connected");
+                Thread.sleep(500);
+            }
             String pid = shell("pidof " + APP).trim();
             shell("input keyevent HOME");
             shell("svc wifi disable; svc data disable");

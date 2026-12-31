@@ -415,12 +415,8 @@ impl Peer {
                 SILENCE
             }
             Some(quiet) => SILENCE - quiet,
-            None => {
-                if std::mem::take(&mut s.silent) {
-                    self.status.notify_all();
-                }
-                Duration::MAX
-            }
+            // Only something heard ends a silence, see `read_loop`: after a nudge nothing need be owed.
+            None => Duration::MAX,
         }
     }
 

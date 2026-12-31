@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyphone_core::dial::{listen, spawn_knocker, Dialer, Gate};
 use anyphone_core::files::{FileEvent, Files, KINDS};
-use anyphone_core::peer::{Handler, Peer, Tuning};
+use anyphone_core::peer::{Handler, Link, Peer, Tuning};
 use anyphone_core::secure::{accept, dial, Hello, Identity, Key, Secured};
 use anyphone_core::state::Message;
 use anyphone_core::wire::Class;
@@ -254,6 +254,22 @@ fn either_side_recovers_from_a_silently_dead_path() {
 }
 
 // ---- who may connect --------------------------------------------------------------------------
+
+/// The network goes just after something was answered: nothing is owed, so only the nudge tells.
+#[test]
+fn a_network_lost_right_after_an_answer_is_noticed() {
+    let p = pair();
+    p.phone.peer.send(Class::Normal, 1, b"battery".to_vec()).unwrap();
+    assert_eq!(p.mac.messages.recv_timeout(LONG).unwrap(), b"battery");
+    let end = Instant::now() + LONG;
+    while !p.phone.peer.is_settled() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    p.relay.frozen.store(true, Ordering::SeqCst);
+    p.phone.peer.nudge();
+    p.phone.peer.drop_if_silent(Duration::from_secs(2));
+    assert_ne!(p.phone.peer.link(), Link::Up);
+}
 
 fn hello() -> Hello {
     Hello { epoch: 1, settled: [0, 0], knock_port: 0, name: "x".into() }

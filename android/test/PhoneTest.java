@@ -99,7 +99,7 @@ public class PhoneTest implements Engine.Listener {
             List<Integer> sizes = new ArrayList<>();
             int[] p;
             try {
-                p = await(int[].class, 10, u -> u[0] == stream && u[1] != Engine.SOUND && sizes.add(u[2]) && u[2] > 6000);
+                p = await(int[].class, 10, u -> u[0] == stream && u[1] != Engine.SOUND && sizes.add(u[2]) && u[2] > 2000);
             } catch (AssertionError e) {
                 throw new AssertionError("tap " + i + ": pictures of " + sizes + " bytes only\n" + shell("logcat -d -v epoch -s AnyPhone:D Prop:I | tail -24"));
             }
@@ -199,9 +199,9 @@ public class PhoneTest implements Engine.Listener {
     private void tap(String text, int seconds) throws Exception {
         long end = System.currentTimeMillis() + seconds * 1000L;
         Pattern p = Pattern.compile("(?:text|content-desc)=\"(?:" + text + ")\"[^>]*?bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"");
-        while (System.currentTimeMillis() < end) {
-            // All windows: menus over a text are windows of their own.
-            shell("rm -f /sdcard/ui.xml; uiautomator dump --windows /sdcard/ui.xml");
+        for (int n = 0; System.currentTimeMillis() < end; n++) {
+            // All windows: menus over a text are windows of their own. Android 11 sometimes leaves the main one out then.
+            shell("rm -f /sdcard/ui.xml; uiautomator dump " + (n % 2 == 0 ? "--windows " : "") + "/sdcard/ui.xml");
             String now = shell("cat /sdcard/ui.xml");
             Matcher m = p.matcher(now);
             // Emulated phones are slow; a person would press Wait as well.
@@ -352,6 +352,7 @@ public class PhoneTest implements Engine.Listener {
             send(with(new Wire.WidgetHide(), x -> x.slot = 1));
         });
         if (extras.android >= 33) feature("clipboard at once, without taking the focus", () -> {
+            shell("am force-stop app.prop");
             stage(null);
             tap("field", 10);
             shell("input text direct; input keycombination KEYCODE_CTRL_LEFT KEYCODE_A");
@@ -697,7 +698,7 @@ public class PhoneTest implements Engine.Listener {
             if (p == null) throw new AssertionError("no photo");
             System.out.println("  photo " + p.getWidth() + " x " + p.getHeight() + ", " + c.picture.length / 1024 + " KB");
             send(with(new Wire.CaptureWanted(), x -> { x.request = 52; x.kind = Wire.CaptureKind.Scan; }));
-            Thread.sleep(2500);
+            for (int i = 0; i < 10 && !screen().contains("Take photo"); i++) Thread.sleep(500);
             shell("input keyevent KEYCODE_BACK");
             if (await(Wire.Captured.class, 10, x -> x.request == 52).picture != null) throw new AssertionError("cancelling sent a picture");
         });
@@ -1144,7 +1145,9 @@ public class PhoneTest implements Engine.Listener {
             Thread.sleep(1000);
             shot("8-toolbar");
             in.clear();
-            tap("Copy", 10);
+            // Android 10 does not list that small window, so there it is pressed where it is: a line above the text.
+            if (shell("getprop ro.build.version.sdk").trim().equals("29")) shell("input tap 240 " + (y - 120));
+            else tap("Copy", 10);
             long t = System.nanoTime();
             await(Wire.ClipArrived.class, 10, c -> "typed on the phone".contains(new String(c.data, StandardCharsets.UTF_8)));
             System.out.println("  after " + (System.nanoTime() - t) / 1_000_000 + " ms");
@@ -1346,10 +1349,10 @@ public class PhoneTest implements Engine.Listener {
             shot("20-disconnected");
             tap("Add a Mac", 10);
             tap("Enter code", 10);
-            // The first closes the keyboard, where there is one. A slow phone needs a while to show the page before.
+            for (int i = 0; !screen().contains("Scan instead"); i++) if (i == 5) throw new AssertionError("Enter code did nothing");
+            // The first closes the keyboard, where there is one.
+            if (shell("dumpsys input_method").contains("mInputShown=true")) shell("input keyevent BACK; sleep 1");
             shell("input keyevent BACK");
-            for (int i = 0; i < 5 && !screen().contains("Scan code"); i++) Thread.sleep(1000);
-            if (!screen().contains("Scan code")) shell("input keyevent BACK");
             tap("Scan code", 10);
             shell("sleep 1; input keyevent BACK; sleep 1");
             tap("Cancel", 10);

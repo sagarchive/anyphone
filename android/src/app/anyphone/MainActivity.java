@@ -150,7 +150,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        LinkService.changed = this::draw;
+        isTouched = isStale = false;
+        LinkService.changed = () -> {
+            if (isTouched) isStale = true;
+            else draw();
+        };
         draw();
         LinkService l = LinkService.get();
         if (l != null) {
@@ -204,6 +208,22 @@ public final class MainActivity extends Activity {
         }
         isGuiding = false;
         dismiss();
+    }
+
+    private boolean isTouched, isStale;
+
+    /** A page drawn anew under the finger would lose the tap, so news waits until it has been let go. */
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        int what = e.getActionMasked();
+        if (what == android.view.MotionEvent.ACTION_DOWN) isTouched = true;
+        boolean isTaken = super.dispatchTouchEvent(e);
+        // Android posts the click itself as well; this comes after it.
+        if (what == android.view.MotionEvent.ACTION_UP || what == android.view.MotionEvent.ACTION_CANCEL) page.post(() -> {
+            isTouched = false;
+            if (isStale) draw();
+            isStale = false;
+        });
+        return isTaken;
     }
 
     @Override protected void onPause() {
